@@ -680,16 +680,74 @@
   frame
 }
 
+# The one surveycore::get_freqs() call of the three frequency helpers below.
+# `group` is NULL or the name of the grouping column.
+# - It muffles two surveycore warnings by class: surveycore_warning_small_cell,
+#   because the floor of spec 3.5 replaces it, and
+#   surveycore_warning_all_na_freqs, because the all-NA drop names the
+#   variable instead (spec 3.18). Every other warning reaches the caller.
+# - Under na.rm = FALSE, get_freqs() aborts on an all-NA column with
+#   surveycore_error_all_na. It catches that class alone, and returns the
+#   zero-row frame that the na.rm = TRUE call returns, so the all-NA drop
+#   removes the variable (spec 2.3, spec 3.13). Under na.rm = TRUE it catches
+#   nothing. The na.rm = TRUE call is sliced to zero rows, so the result has
+#   no rows whatever the call returns; it keeps the frame's metadata.
 #' @keywords internal
 #' @noRd
-.compute_total_freq <- function(design, var, ...) {
-  result <- withCallingHandlers(
-    surveycore::get_freqs(design, !!rlang::sym(var), ...),
-    surveycore_warning_small_cell = function(w) invokeRestart("muffleWarning"),
-    surveycore_warning_all_na_freqs = function(w) {
-      invokeRestart("muffleWarning")
-    }
+.get_freqs_quiet <- function(design, var, group = NULL, na.rm = TRUE, ...) {
+  run <- function(na_rm) {
+    withCallingHandlers(
+      if (is.null(group)) {
+        surveycore::get_freqs(design, !!rlang::sym(var), na.rm = na_rm, ...)
+      } else {
+        surveycore::get_freqs(
+          design,
+          !!rlang::sym(var),
+          group = !!rlang::sym(group),
+          na.rm = na_rm,
+          ...
+        )
+      },
+      surveycore_warning_small_cell = function(w) {
+        invokeRestart("muffleWarning")
+      },
+      surveycore_warning_all_na_freqs = function(w) {
+        invokeRestart("muffleWarning")
+      }
+    )
+  }
+  if (na.rm) {
+    return(run(TRUE))
+  }
+  tryCatch(
+    run(FALSE),
+    surveycore_error_all_na = function(e) run(TRUE)[0L, , drop = FALSE]
   )
+}
+
+# Under na.rm = FALSE, a missing level reads `na_label`: the missing response
+# value in `value`, and, when `subgroup` is TRUE, the missing banner level in
+# `subgroup_value`. A "total" frame passes subgroup = FALSE, because its
+# subgroup_value is NA by construction. Under na.rm = TRUE the frame is
+# returned unchanged: a level of NA is then the one unlabelled observed code
+# that spec 3.7 keeps (spec 3.13).
+#' @keywords internal
+#' @noRd
+.label_missing <- function(frame, na.rm, na_label, subgroup = TRUE) {
+  if (na.rm) {
+    return(frame)
+  }
+  frame$value[is.na(frame$value)] <- na_label
+  if (subgroup) {
+    frame$subgroup_value[is.na(frame$subgroup_value)] <- na_label
+  }
+  frame
+}
+
+#' @keywords internal
+#' @noRd
+.compute_total_freq <- function(design, var, ..., na.rm = TRUE) {
+  result <- .get_freqs_quiet(design, var, na.rm = na.rm, ...)
   lm <- .extract_var_meta(surveycore::meta(result), var)
 
   # First column is the response value column (named after `var`)
@@ -709,18 +767,13 @@
 
 #' @keywords internal
 #' @noRd
-.compute_subgroup_freq <- function(design, var, banner_var, ...) {
-  result <- withCallingHandlers(
-    surveycore::get_freqs(
-      design,
-      !!rlang::sym(var),
-      group = !!rlang::sym(banner_var),
-      ...
-    ),
-    surveycore_warning_small_cell = function(w) invokeRestart("muffleWarning"),
-    surveycore_warning_all_na_freqs = function(w) {
-      invokeRestart("muffleWarning")
-    }
+.compute_subgroup_freq <- function(design, var, banner_var, ..., na.rm = TRUE) {
+  result <- .get_freqs_quiet(
+    design,
+    var,
+    group = banner_var,
+    na.rm = na.rm,
+    ...
   )
   lm <- .extract_var_meta(surveycore::meta(result), var)
 
@@ -771,20 +824,21 @@
 
 #' @keywords internal
 #' @noRd
-.compute_interaction_freq <- function(design, var, banner_vars, ...) {
+.compute_interaction_freq <- function(
+  design,
+  var,
+  banner_vars,
+  ...,
+  na.rm = TRUE
+) {
   design <- .build_interaction_design(design, banner_vars)
 
-  result <- withCallingHandlers(
-    surveycore::get_freqs(
-      design,
-      !!rlang::sym(var),
-      group = !!rlang::sym("..interaction.."),
-      ...
-    ),
-    surveycore_warning_small_cell = function(w) invokeRestart("muffleWarning"),
-    surveycore_warning_all_na_freqs = function(w) {
-      invokeRestart("muffleWarning")
-    }
+  result <- .get_freqs_quiet(
+    design,
+    var,
+    group = "..interaction..",
+    na.rm = na.rm,
+    ...
   )
   lm <- .extract_var_meta(surveycore::meta(result), var)
 
@@ -809,6 +863,10 @@
 # emit_label_warning = FALSE leaves the missing-label warning to the caller.
 # export_crosstab() passes FALSE, because its one warning also names the
 # banner columns with no variable label (spec 3.18).
+# `na.rm` and `na_label` reach the standard path only. export_crosstab()
+# passes its own two; export_topline() passes neither, so its calls run at
+# na.rm = TRUE, and the collection path, which only export_topline() takes,
+# keeps that value (spec 3.13).
 #' @keywords internal
 #' @noRd
 .build_freq_frame <- function(
@@ -821,7 +879,9 @@
   conf_level = 0.95,
   show_eff_n = FALSE,
   min_eff_n = 0,
-  emit_label_warning = TRUE
+  emit_label_warning = TRUE,
+  na.rm = TRUE,
+  na_label = "No answer"
 ) {
   freq_args <- list(variance = variance, conf_level = conf_level)
 
@@ -965,6 +1025,13 @@
   }
 
   # Standard path
+  # The same na.rm reaches the three frequency helpers and .resolve_eff_n(),
+  # so a missing-value banner level has a counts row whenever it has a
+  # column, and faces the floor (spec 3.13). Under na.rm = FALSE a missing
+  # level reads `na_label` in the frame and in the counts alike, so the join
+  # and the set difference below match on it.
+  freq_args <- c(freq_args, list(na.rm = na.rm))
+
   # Withholding (spec 3.5): one .resolve_eff_n() call per banner column and
   # one per interaction, on the synthetic interaction column, then
   # .build_withheld(), which holds the only floor test. The kept levels are
@@ -990,7 +1057,10 @@
   withheld_list <- list()
   emptied_groups <- character(0)
   for (g in floor_groups) {
-    counts <- .resolve_eff_n(g$design, group_var = g$col)
+    counts <- .resolve_eff_n(g$design, group_var = g$col, na.rm = na.rm)
+    if (!na.rm) {
+      counts$level[is.na(counts$level)] <- na_label
+    }
     withheld <- .build_withheld(counts, min_eff_n, g$name)
     kept_levels[[g$name]] <- setdiff(counts$level, withheld$level)
     group_counts[[g$name]] <- counts
@@ -1006,9 +1076,14 @@
   # Frame building
   all_rows <- lapply(vars_resolved, function(var) {
     rows <- list(
-      do.call(
-        .compute_total_freq,
-        c(list(design = design, var = var), freq_args)
+      .label_missing(
+        do.call(
+          .compute_total_freq,
+          c(list(design = design, var = var), freq_args)
+        ),
+        na.rm,
+        na_label,
+        subgroup = FALSE
       )
     )
 
@@ -1025,6 +1100,7 @@
             freq_args
           )
         )
+        r <- .label_missing(r, na.rm, na_label)
         # A withheld level leaves the frame, so the column-group builder
         # reads no heading and no cell for it (spec 3.5).
         r <- r[r$subgroup_value %in% kept_levels[[banner_var]], , drop = FALSE]
@@ -1041,6 +1117,7 @@
             freq_args
           )
         )
+        r <- .label_missing(r, na.rm, na_label)
         # A withheld crossed cell leaves the frame, on the same set
         # difference as a banner level (spec 3.5).
         kept <- kept_levels[[.interaction_label(banner_vars)]]
@@ -1293,7 +1370,8 @@
 # - The `Percentages` entry quotes the floor and ceiling strings of
 #   .fmt_pct_limits() at `decimals`, so its examples match the cells (spec
 #   3.15). Spec 2.2 gives a seven-argument signature with no `decimals`; this
-#   helper adds it. No caller sets string_cells = TRUE yet.
+#   helper adds it. export_crosstab() sets string_cells = TRUE, because its
+#   cells are strings; export_topline() keeps the FALSE default.
 # Returns wb.
 #' @keywords internal
 #' @noRd
@@ -1614,13 +1692,16 @@
 
 # Synthetic column group for the crosstab Total column: rendered from the
 # frequency frame's already-computed subgroup_type == "total" rows instead
-# of a real banner/interaction subgroup.
+# of a real banner/interaction subgroup. `total_label` is the heading and
+# `spanner` the spanner text (spec 2.3, spec 3.9). export_crosstab() passes
+# its resolved total_label and an empty spanner. export_topline() and
+# .sata_n_cell() pass nothing, so they keep `Total` in both places.
 #' @keywords internal
 #' @noRd
-.total_col_group <- function() {
+.total_col_group <- function(total_label = "Total", spanner = "Total") {
   list(
-    spanner = "Total",
-    levels = "Total",
+    spanner = spanner,
+    levels = total_label,
     type = "total_col",
     subgroup_var = NA_character_
   )
