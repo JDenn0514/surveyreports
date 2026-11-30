@@ -26,7 +26,7 @@ All `cli_abort()` and `cli_warn()` calls must use a class from this table.
 | `surveyreports_error_banner_not_found` | `export_crosstab()` | A variable in `banner` does not exist in the design |
 | `surveyreports_error_banner_empty_selection` | `export_crosstab()` | Every `banner` column was dropped by the role guard |
 | `surveyreports_error_duplicate_value_label` | `export_crosstab()` | A surviving `banner` column carries one value label on 2 or more codes |
-| `surveyreports_error_multiple_unlabelled_codes` | `export_crosstab()` | A surviving `banner` column carries 2 or more observed codes with no value label |
+| `surveyreports_error_multiple_unlabelled_codes` | `export_crosstab()` | A surviving `banner` column carries 2 or more observed codes with no value label; or, under `na.rm = FALSE`, exactly one such code and missing values in scope, which would share one column (spec 3.7, decision 2026-11-30) |
 | `surveyreports_error_interaction_not_in_banner` | `export_crosstab()` | A variable in `interactions` is not in `banner` |
 | `surveyreports_error_interactions_not_list` | `export_crosstab()` | `interactions` is not a list |
 | `surveyreports_error_collection_not_supported_for_crosstab` | `export_crosstab()` | `design` is a `survey_collection`; not supported — use `export_topline()` for trend output |

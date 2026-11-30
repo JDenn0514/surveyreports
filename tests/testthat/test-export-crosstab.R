@@ -11369,3 +11369,120 @@ test_that("export_crosstab() takes its arguments in the order of spec 3.1", {
   expect_true(formals(export_crosstab)$na.rm)
   expect_identical(formals(export_crosstab)$na_label, "No answer")
 })
+
+# The collision fixture: `gen` holds the labelled codes 1 and 2, the
+# unlabelled code 3 and missing values. Under na.rm = FALSE the code and the
+# missing values would both key as NA (spec 3.7, decision 2026-11-30).
+add_unlabelled_with_missing <- function(d) {
+  d <- add_gen_fixture(d)
+  d@data$gen <- rep(c(1, 1, 1, 1, 1, 1, 2, 2, 3, NA), length.out = 200L)
+  suppressWarnings(
+    surveycore::set_val_labels(d, gen = c(Male = 1, Female = 2)),
+    classes = "surveycore_warning_missing_labels"
+  )
+}
+
+test_that("export_crosstab() aborts when an unlabelled banner code meets missing values under na.rm = FALSE (XE-17)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_unlabelled_with_missing(designs[[nm]])
+    # The premise: in scope, the code and the missing values are both
+    # observed, so get_effective_n() returns two NA levels.
+    ref <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen, na.rm = FALSE),
+      classes = oracle_classes
+    )
+    expect_identical(sum(is.na(ref$gen)), 2L, label = paste0(nm, ": premise"))
+
+    fresh_path(out)
+    expect_error(
+      crosstab_quiet(
+        d,
+        vars = q1,
+        banner = gen,
+        file_name = out,
+        min_eff_n = 0,
+        na.rm = FALSE
+      ),
+      class = "surveyreports_error_multiple_unlabelled_codes"
+    )
+    expect_false(file.exists(out), label = paste0(nm, ": no file"))
+
+    # An interaction part is a banner column, so the same check covers it.
+    expect_error(
+      crosstab_quiet(
+        add_reg_fixture(d),
+        vars = q1,
+        banner = c(gen, reg),
+        interactions = list(c("gen", "reg")),
+        file_name = out,
+        min_eff_n = 0,
+        na.rm = FALSE
+      ),
+      class = "surveyreports_error_multiple_unlabelled_codes"
+    )
+    expect_false(file.exists(out), label = paste0(nm, ": no file, crossed"))
+  }
+
+  d <- add_unlabelled_with_missing(designs$taylor)
+  expect_snapshot(
+    error = TRUE,
+    export_crosstab(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      na.rm = FALSE
+    )
+  )
+})
+
+test_that("export_crosstab() keeps an unlabelled banner code as its own column under na.rm = TRUE", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_unlabelled_with_missing(designs[[nm]])
+    ref <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen),
+      classes = oracle_classes
+    )
+    # Under na.rm = TRUE the one NA level is the unlabelled code.
+    unlabelled <- ref[is.na(ref$gen), ]
+    expect_identical(nrow(unlabelled), 1L, label = paste0(nm, ": one NA"))
+
+    fresh_path(out)
+    result <- crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0
+    )
+    expect_identical(result, out, label = paste0(nm, ": the path"))
+
+    rows <- sheet_rows(out, "q1")
+    h <- heading_index(rows)
+    heading <- as.character(unlist(rows[h, ]))
+    expect_identical(
+      heading[2:4],
+      c("Full Sample", "Male", "Female"),
+      label = paste0(nm, ": labelled columns")
+    )
+    # The fifth column is the unlabelled code: its heading is blank and its
+    # unweighted count is the code's own count.
+    expect_true(is.na(heading[[5L]]), label = paste0(nm, ": blank heading"))
+    expect_identical(
+      as.integer(rows[[5L]][[h + 1L]]),
+      as.integer(unlabelled$n),
+      label = paste0(nm, ": the code's count")
+    )
+  }
+})

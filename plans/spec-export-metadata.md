@@ -1265,6 +1265,23 @@ collision on a column that is about to be dropped.
 | 2 or more labels mapped to one code | keep — not a factor-level collision, and surveycore accepts it |
 | exactly one **observed** code carries no label | keep. It is a real subgroup whose level is `NA_character_`, it faces the floor like any other, and `get_freqs()` returns the same level so the join is exact |
 | 2 or more **observed** codes carry no label | abort, `surveyreports_error_multiple_unlabelled_codes` |
+| exactly one **observed** code carries no label, the column has missing values in scope, and `na.rm = FALSE` | abort, `surveyreports_error_multiple_unlabelled_codes`. The missing level counts as a second unlabelled code |
+
+**Decision (2026-11-30): an unlabelled code and missing values abort under
+`na.rm = FALSE`.** Under `na.rm = FALSE` the missing values form a banner
+level of their own (section 3.13), and it keys as a missing value, as the one
+unlabelled code does. The two groups then share one `na_label` column, with
+one heading and the counts of one of them. Measured on the taylor fixture
+with code 3 unlabelled on 10 rows and 10 missing rows: one `No answer`
+column was written, with the counts of code 3. So the check counts the
+missing level as a second unlabelled code and aborts, at the same step and
+with the same class as the row above. The `"i"` bullet says the code and the
+missing values would share one column. The `"v"` bullet names the two fixes:
+label the code with `surveycore::set_val_labels()`, or use `na.rm = TRUE`.
+The missing values are counted in scope, from `get_effective_n()`, so a
+domain or a twophase subset that holds none of them does not abort. Under
+`na.rm = TRUE` nothing changes. An `interactions` element names `banner`
+columns only, so the check covers each part of an interaction.
 
 **Why the duplicate label aborts rather than warns.** `set_val_labels()` accepts
 a duplicate. Both `get_freqs()` and `get_effective_n()` then abort inside
@@ -1776,7 +1793,15 @@ own follows the same rule — see above.
 | `na.rm` | Effect |
 |---|---|
 | `TRUE` (default) | as today — surveycore drops missing values from both the tabulated variable and the banner |
-| `FALSE` | a response row labelled `na_label` appears in every block, and each banner column with missing values gains a level labelled `na_label` |
+| `FALSE` | a response row labelled `na_label` appears in a single-response block, and under each item of a battery block, when the variable has missing values in scope. A SATA block never gets it. Each banner column with missing values gains a level labelled `na_label` |
+
+**Decision (2026-11-30): the `na_label` response row follows the data.** The
+row appears only when `get_freqs(na.rm = FALSE)` returns a missing level, so
+a variable with no missing value in scope gets no row of `0%` cells. A SATA
+block has one row per item, not one per response, so it has no response row
+to add: each SATA cell is the chosen share that `get_freqs()` returns, with
+the missing answers in its base. This replaces the earlier text, which said
+the row "appears in every block".
 
 An all-NA variable has no block under either value. Under `na.rm = FALSE`,
 `get_freqs()` aborts on it with `surveycore_error_all_na`. The three frequency

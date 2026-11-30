@@ -62,15 +62,6 @@ sheet of a crosstab now carries the `Percentages` entry (spec 3.9, 3.13,
 
 ## Readings the spec leaves open
 
-- Spec 3.13 says the `na_label` response row "appears in every block". This
-  build writes it only when `get_freqs(na.rm = FALSE)` returns a missing
-  level, that is when the variable has a missing value in scope. A variable
-  with no missing value gets no `No answer` row. `get_freqs()` returns no
-  such row, so the cells stay the oracle's rows.
-- A SATA block has one row per item, not one per response, so it gets no
-  `No answer` row. Under `na.rm = FALSE` each SATA cell is the chosen share
-  that `get_freqs()` returns with the missing answers in the base. A battery
-  item with a missing value gets a `No answer` response row.
 - An interaction under `na.rm = FALSE`: `interaction()` gives a missing
   level to a row with a missing value in any part. That level is one crossed
   column headed `na_label`, and it faces the floor.
@@ -83,16 +74,35 @@ sheet of a crosstab now carries the `Percentages` entry (spec 3.9, 3.13,
 - `total_label`, `na.rm` and `na_label` get no validation. The spec adds no
   error class for them.
 
-## Gap found, not built
+## Decisions of 2026-11-30
 
-A banner with one unlabelled observed code (kept by spec 3.7 as a level of
-`NA`) and missing values, under `na.rm = FALSE`: both groups key as `NA`, so
-both become one `No answer` column. Measured on the taylor fixture with codes
-1, 2, 3 (3 unlabelled, 10 rows) and 10 missing rows: one `No answer` column
-is written, its counts are those of the unlabelled code, and the two groups
-share one heading. The spec does not cover this case. It needs a decision
-(for example, abort with `surveyreports_error_multiple_unlabelled_codes`
-under `na.rm = FALSE`).
+Both are written into the spec and the test-spec.
+
+- **The `na_label` response row follows the data.** A single-response block,
+  or a battery item, gets the row only when the variable has missing values
+  in scope. A SATA block never gets it, because it has one row per item and
+  no response rows. Spec 3.13 now says this, with a decision note. No
+  test-spec row said "every block" for this row, so the test-spec needed no
+  edit for it.
+- **An unlabelled banner code meets missing values: abort.** Under
+  `na.rm = FALSE`, a surviving banner column with exactly one unlabelled
+  observed code and missing values in scope aborts with
+  `surveyreports_error_multiple_unlabelled_codes`. Both groups key as `NA`,
+  so they would share one `No answer` column; measured on the taylor fixture,
+  that column carried the counts of the unlabelled code. The check runs in
+  `.validate_banner_labels()`, at step 12 of spec 3.11, before estimation.
+  It counts the missing values in scope with `get_effective_n()`, so a
+  domain or a twophase subset that holds none does not abort. Under
+  `na.rm = TRUE` nothing changes. Interaction parts are banner columns, so
+  the check covers them with no extra code. Spec 3.7 has the new table row
+  and a decision note, `plans/error-messages.md` has the widened class row,
+  and the test-spec has the new row XE-17. The message:
+
+  ```
+  x Banner column gen has an observed code with no value label and missing values.
+  i Under `na.rm = FALSE` the unlabelled code 3 and the missing values would share one column.
+  v Use `surveycore::set_val_labels()` to label the code, or use `na.rm = TRUE`.
+  ```
 
 ## Tests
 
@@ -117,6 +127,12 @@ order block.
   `paste0(round(pct * 100, 1), "%")` over `get_freqs()`.
 - A block that checks `names(formals(export_crosstab))` against spec 3.1,
   and the three new defaults.
+- XE-17 (second commit): the collision aborts on all four designs, alone
+  and as an interaction part, and writes no file. One snapshot on taylor
+  pins the new wording. A second block shows that the same data at
+  `na.rm = TRUE` writes the file with the unlabelled code as its own column,
+  with a blank heading and its own unweighted count. Before the fix, the
+  same call wrote the file with one merged `No answer` column (measured).
 
 Failed first, on the code before this change: XH-08, XH-08a, XH-08b, XH-09,
 XH-11, XH-12, XH-13, XH-14, XX-17, the interaction block, XA-05, XA-05a,
@@ -151,11 +167,13 @@ number changed.
   the XH-16a block. Through those helpers this covers XC-01 to XC-08,
   XH-15 to XH-20 and XB-08 to XB-10.
 
-Snapshots moved: none. No `export_topline()` snapshot moved.
+Snapshots moved: none. One snapshot is new: the XE-17 error message in
+`tests/testthat/_snaps/export-crosstab.md`. No `export_topline()` snapshot
+moved.
 
 Gate runner (`.claude/scripts/run-gates.sh`), all gates PASS:
 
-- Tests: 0 failures, 0 warnings, 0 skips, 9576 expectations
+- Tests: 0 failures, 0 warnings, 0 skips, 9619 expectations
 - Coverage: 99.86%. The one uncovered line in a changed file,
   `R/export-utils.R:85`, is the zero-row branch of the domain check, which
   this branch does not touch.
@@ -169,7 +187,13 @@ Gate runner (`.claude/scripts/run-gates.sh`), all gates PASS:
 ## Files Modified
 
 - `R/export-crosstab.R` - three new arguments, the `total_label`
-  resolution, the empty Total spanner, `string_cells = TRUE`, roxygen
+  resolution, the empty Total spanner, `string_cells = TRUE`, roxygen, and
+  the collision check in `.validate_banner_labels()`, which takes `na.rm`
+- `plans/spec-export-metadata.md` - spec 3.7 row and decision, spec 3.13
+  row and decision
+- `plans/test-spec-export-metadata.md` - new row XE-17
+- `plans/error-messages.md` - the widened class row
+- `tests/testthat/_snaps/export-crosstab.md` - the new XE-17 snapshot
 - `R/export-utils.R` - `.total_col_group()` arguments, `.get_freqs_quiet()`,
   `.label_missing()`, `na.rm` through the frequency helpers and the floor
 - `man/export_crosstab.Rd` - regenerated

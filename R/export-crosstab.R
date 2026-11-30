@@ -243,7 +243,7 @@ export_crosstab <- function(
 
   # 12. The banner label checks, on the banner columns the role guard kept and
   # before any estimate runs (spec 3.7).
-  .validate_banner_labels(design, banner_resolved)
+  .validate_banner_labels(design, banner_resolved, na.rm = na.rm)
 
   layout <- match.arg(layout)
   withheld_note <- match.arg(withheld_note)
@@ -640,11 +640,18 @@ export_crosstab <- function(
 # A column with no value labels passes, and so does a column with exactly
 # one unlabelled observed code: that code is a real subgroup whose level is
 # NA. An unlabelled code held by no row does not count. "Observed" reads
-# every row of @data. The error is raised in the caller's frame, so its
+# every row of @data. Under na.rm = FALSE a third condition aborts: one
+# unlabelled observed code and missing values in scope, which would share
+# one NA-keyed column. The error is raised in the caller's frame, so its
 # message names export_crosstab().
 #' @keywords internal
 #' @noRd
-.validate_banner_labels <- function(design, cols, call = rlang::caller_env()) {
+.validate_banner_labels <- function(
+  design,
+  cols,
+  na.rm = TRUE,
+  call = rlang::caller_env()
+) {
   for (col in cols) {
     labels <- surveycore::extract_val_labels(
       design,
@@ -691,6 +698,37 @@ export_crosstab <- function(
         class = "surveyreports_error_multiple_unlabelled_codes",
         call = call
       )
+    }
+
+    # Under na.rm = FALSE the missing values form a level of their own, and
+    # it keys as NA, as the one unlabelled code does. So the two would share
+    # one column: count the missing level as a second unlabelled code
+    # (spec 3.7, decision 2026-11-30). The missing values are counted in
+    # scope, from get_effective_n(), so a domain or a twophase subset that
+    # holds none of them does not abort.
+    if (!na.rm && length(unlabelled) == 1L) {
+      in_scope <- .resolve_eff_n(design, group_var = col, na.rm = FALSE)
+      if (sum(is.na(in_scope$level)) >= 2L) {
+        cli::cli_abort(
+          c(
+            "x" = paste0(
+              "Banner column {.field {col}} has an observed code with no ",
+              "value label and missing values."
+            ),
+            "i" = paste0(
+              "Under {.code na.rm = FALSE} the unlabelled code ",
+              "{.val {unlabelled}} and the missing values would share one ",
+              "column."
+            ),
+            "v" = paste0(
+              "Use {.fn surveycore::set_val_labels} to label the code, or ",
+              "use {.code na.rm = TRUE}."
+            )
+          ),
+          class = "surveyreports_error_multiple_unlabelled_codes",
+          call = call
+        )
+      }
     }
   }
   invisible(TRUE)
