@@ -19,6 +19,9 @@ export_crosstab(
   show_ess = TRUE,
   decimals = 1L,
   show_total = TRUE,
+  total_label = NULL,
+  na.rm = TRUE,
+  na_label = "No answer",
   withheld_note = c("once", "every", "none"),
   base_notes = NULL
 )
@@ -91,9 +94,29 @@ response rows that total less than the count above them.}
 \item{decimals}{A whole number, 0 or more. Number of decimal places for
 displayed percentages. Default \code{1L}.}
 
-\item{show_total}{Logical. Whether to render a \code{Total} column (the
-full-sample distribution) before the banner columns in every table.
-Default \code{TRUE}.}
+\item{show_total}{Logical, \code{TRUE} (default) or \code{FALSE}. Whether each
+table writes the column of the whole sample before the banner columns.
+Its heading is \code{total_label}, and its spanner cell is empty. \code{FALSE}
+writes no such column, so each table has one column fewer.}
+
+\item{total_label}{A single string, or \code{NULL} (default). The heading of
+the column that \code{show_total} writes. \code{NULL} reads \code{"Total"} when the
+design is restricted to a domain, because that column then holds the
+rows inside the domain, and \code{"Full Sample"} otherwise. A supplied string
+is used as given, on any design.}
+
+\item{na.rm}{Logical, \code{TRUE} (default) or \code{FALSE}. Passed to
+\code{\link[surveycore:get_freqs]{surveycore::get_freqs()}} for every variable and every banner column.
+\code{TRUE} leaves missing values out. \code{FALSE} adds a response row for the
+respondents with a missing answer, and a column for the respondents with
+a missing value in a banner variable. Both read \code{na_label}. A missing
+value column is a subgroup like any other, so it is not shown when its
+effective sample size is below \code{min_eff_n}. A variable with no
+non-missing value is left out at either value.}
+
+\item{na_label}{A single string. The text of the missing-value response
+row and of the missing-value banner column under \code{na.rm = FALSE}.
+Default \code{"No answer"}.}
 
 \item{withheld_note}{One of \code{"once"} (default), \code{"every"}, or \code{"none"}.
 Where the list of withheld subgroups is written. \code{"once"} writes it on

@@ -1018,14 +1018,16 @@ test_that("export_crosstab() renders a Total column before the banner columns by
   # Layout: row 1 title, row 2 spanner, row 3 header
   header <- as.character(unlist(df[3L, ]))
   expect_identical(header[[1L]], "Response")
+  # The default heading reads `Full Sample` on a design with no domain
+  # column (spec 3.9).
   expect_identical(
     header[[2L]],
-    "Total",
+    "Full Sample",
     label = "Total header before banner levels"
   )
   expect_identical(header[3L:5L], c("A", "B", "C"))
-  # Spanner row carries the synthetic Total group label too
-  expect_identical(as.character(df[2L, 2L]), "Total")
+  # The Total group's spanner cell is empty (spec 3.9)
+  expect_true(is.na(df[2L, 2L]))
 })
 
 test_that("export_crosstab() Total column values match the full-sample distribution", {
@@ -1084,7 +1086,7 @@ test_that("export_crosstab() show_total=FALSE restores the banner-only layout", 
     label = "first banner level directly after label col"
   )
   expect_false(
-    "Total" %in% header,
+    any(c("Total", "Full Sample") %in% header),
     label = "no Total header when show_total=FALSE"
   )
 })
@@ -1125,7 +1127,7 @@ test_that("export_crosstab() show_total puts the Total column in front of the ba
 
   # 1 label, then Total, then the 3 banner levels; without Total, the levels
   # start in column 2
-  expect_identical(hdr_with[2:5], c("Total", "A", "B", "C"))
+  expect_identical(hdr_with[2:5], c("Full Sample", "A", "B", "C"))
   expect_identical(hdr_without[2:4], c("A", "B", "C"))
 })
 
@@ -1149,7 +1151,7 @@ test_that("export_crosstab() SATA tables gain the Total column by default", {
 
   df <- openxlsx2::wb_to_df(out, sheet = "sata_a", col_names = FALSE)
   header <- as.character(unlist(df[3L, ]))
-  expect_identical(header[1L:2L], c("Item", "Total"))
+  expect_identical(header[1L:2L], c("Item", "Full Sample"))
 
   # Total value for sata_a equals its full-sample share of value 1
   ref <- suppressWarnings(surveycore::get_freqs(d, sata_a))
@@ -1365,7 +1367,7 @@ test_that("export_crosstab() battery tables use Item and Response label columns"
 
   df <- openxlsx2::wb_to_df(out, sheet = "bat_1", col_names = FALSE)
   header <- as.character(unlist(df[3L, ]))
-  expect_identical(header[1L:3L], c("Item", "Response", "Total"))
+  expect_identical(header[1L:3L], c("Item", "Response", "Full Sample"))
 
   # Item label written once per item block, not repeated per scale value
   expect_identical(
@@ -1401,7 +1403,7 @@ test_that("export_crosstab() battery banner columns follow the Total column, wit
   df <- openxlsx2::wb_to_df(out, sheet = "bat_1", col_names = FALSE)
   header <- as.character(unlist(df[3L, ]))
   # Item | Response | Total | A | B | C
-  expect_identical(header[3:6], c("Total", "A", "B", "C"))
+  expect_identical(header[3:6], c("Full Sample", "A", "B", "C"))
   expect_false("N" %in% header)
 })
 
@@ -1521,7 +1523,7 @@ test_that("export_crosstab() prints the code-1 share for a labelled SATA item", 
     # The cells are strings (spec 3.3), built here from the oracle.
     ref_total <- quiet_nonprob(surveycore::get_freqs(d, sata_a))
     expect_identical(
-      as.character(df[row_a, match("Total", header)]),
+      as.character(df[row_a, match("Full Sample", header)]),
       paste0(
         round(100 * ref_total$pct[as.character(ref_total[[1L]]) == "Yes"], 1L),
         "%"
@@ -3374,7 +3376,8 @@ test_that("export_crosstab() writes the About sheet with no dataset metadata, gl
         "Key",
         "What these numbers mean",
         "Unweighted sample size",
-        "Effective sample size (ESS)"
+        "Effective sample size (ESS)",
+        "Percentages"
       ),
       label = paste0(nm, ": About column A")
     )
@@ -3384,7 +3387,7 @@ test_that("export_crosstab() writes the About sheet with no dataset metadata, gl
       label = paste0(nm, ": heading has column B empty")
     )
     expect_true(
-      all(nzchar(about$B[3:4])),
+      all(nzchar(about$B[3:5])),
       label = paste0(nm, ": each term has its text")
     )
   }
@@ -7024,7 +7027,7 @@ test_that("export_crosstab() warns when every level of a banner is withheld (XV-
     expect_identical(result, out, label = paste0(nm, ": the path"))
     expect_true(file.exists(out), label = paste0(nm, ": file exists"))
     headings <- heading_cells(out, "q1")
-    expect_true("Total" %in% headings, label = paste0(nm, ": Total kept"))
+    expect_true("Full Sample" %in% headings, label = paste0(nm, ": Total kept"))
     expect_false(
       any(c("Male", "Female") %in% headings),
       label = paste0(nm, ": no gen column")
@@ -7079,11 +7082,11 @@ test_that("export_crosstab() warns when the full sample is below the floor (XV-0
     )
     expect_identical(result, out, label = paste0(nm, ": the path"))
     # Nothing is removed for the full sample: its column is written in full.
-    total <- column_cells(out, "q1", "Total")
+    total <- column_cells(out, "q1", "Full Sample")
     expect_gt(length(total), 1L)
     expect_identical(
       total,
-      column_cells(ref, "q1", "Total"),
+      column_cells(ref, "q1", "Full Sample"),
       label = paste0(nm, ": the Total column")
     )
 
@@ -7947,7 +7950,7 @@ test_that("export_crosstab() renders a SATA block and a battery block in their o
       rows <- sheet_rows(out, vars[[1L]])
       h <- heading_index(rows, "Item")
       heading <- as.character(unlist(rows[h, ]))
-      first_col <- match("Total", heading)
+      first_col <- match("Full Sample", heading)
       shape[[vars[[1L]]]] <- list(
         labels = heading[seq_len(first_col - 1L)],
         n_rows = nrow(estimate_rows(rows, h, first_col))
@@ -8138,7 +8141,7 @@ test_that("export_crosstab() writes the full sample's counts in the Total column
     write_group_q1(d, out, show_total = TRUE)
     rows <- sheet_rows(out, "q1")
     h <- heading_index(rows)
-    j <- match("Total", as.character(unlist(rows[h, ])))
+    j <- match("Full Sample", as.character(unlist(rows[h, ])))
     ref <- suppressWarnings(
       surveycore::get_effective_n(d),
       classes = oracle_classes
@@ -8274,7 +8277,7 @@ test_that("export_crosstab() counts the design's rows, not the variable's answer
     rows <- sheet_rows(out, "q1")
     h <- heading_index(rows)
     heading <- as.character(unlist(rows[h, ]))
-    cell_n <- as.integer(rows[[match("Total", heading)]][[h + 1L]])
+    cell_n <- as.integer(rows[[match("Full Sample", heading)]][[h + 1L]])
 
     # The design's in-scope rows: the phase-2 rows on the twophase design.
     in_scope <- if (nm == "twophase") d@data$in_phase2 else TRUE
@@ -9117,7 +9120,7 @@ pct_oracle <- function(d, var, banner = NULL) {
     )
   }
   data.frame(
-    level = if (is.null(banner)) "Total" else as.character(ref[[banner]]),
+    level = if (is.null(banner)) "Full Sample" else as.character(ref[[banner]]),
     value = as.character(ref[[var]]),
     pct = ref$pct,
     n = ref$n,
@@ -9159,7 +9162,7 @@ pct_block <- function(path, sheet, label) {
   rows <- sheet_rows(path, sheet)
   h <- heading_index(rows, label)
   heading <- as.character(unlist(rows[h, ]))
-  first_col <- match("Total", heading)
+  first_col <- match("Full Sample", heading)
   est <- estimate_rows(rows, h, first_col)
   col_a <- as.character(est[[1L]])
   for (i in seq_along(col_a)[-1L]) {
@@ -9196,7 +9199,7 @@ expect_pct_cells <- function(d, path, vars, kind, decimals, lbl) {
       )
       for (j in blk$data_cols) {
         level <- blk$heading[[j]]
-        col_rows <- if (level == "Total") {
+        col_rows <- if (level == "Full Sample") {
           ref_total
         } else {
           ref_group[ref_group$level == level, ]
@@ -9234,7 +9237,7 @@ estimate_cell_types <- function(path, sheet, label) {
   rows <- sheet_rows(path, sheet)
   h <- heading_index(rows, label)
   heading <- as.character(unlist(rows[h, ]))
-  first_col <- match("Total", heading)
+  first_col <- match("Full Sample", heading)
   last_col <- max(which(!is.na(heading)))
   below <- seq.int(h + 1L, nrow(rows))
   est_rows <- below[
@@ -9361,7 +9364,7 @@ rare_cells <- function(d, path, decimals) {
   rows <- sheet_rows(path, "rq")
   h <- heading_index(rows)
   heading <- as.character(unlist(rows[h, ]))
-  cols <- match(c("Total", "A", "B"), heading)
+  cols <- match(c("Full Sample", "A", "B"), heading)
   col_a <- as.character(rows[[1L]])
   cell_row <- function(value) {
     r <- which(col_a == value)
@@ -9653,7 +9656,7 @@ var_oracle <- function(
     )
   }
   out <- data.frame(
-    level = if (is.null(banner)) "Total" else as.character(ref[[banner]]),
+    level = if (is.null(banner)) "Full Sample" else as.character(ref[[banner]]),
     value = as.character(ref[[var]]),
     pct = ref$pct,
     n = ref$n,
@@ -9710,7 +9713,7 @@ write_var_block <- function(d, path, vars, variance, display = "cell", ...) {
 # The oracle rows of one cell: `col_rows`, the rows of the cell's column, and
 # `own`, the row of the cell's category.
 var_cell_oracle <- function(ref_total, ref_group, level, value) {
-  col_rows <- if (level == "Total") {
+  col_rows <- if (level == "Full Sample") {
     ref_total
   } else {
     ref_group[ref_group$level == level, ]
@@ -9786,7 +9789,7 @@ block_body <- function(path, sheet, label) {
   rows <- sheet_rows(path, sheet)
   h <- heading_index(rows, label)
   heading <- as.character(unlist(rows[h, ]))
-  first_col <- match("Total", heading)
+  first_col <- match("Full Sample", heading)
   first <- h + 1L + length(ss_labels)
   list(
     rows = rows[seq.int(first, nrow(rows)), , drop = FALSE],
@@ -9884,7 +9887,7 @@ test_that("export_crosstab() prints a negative lower bound as surveycore returns
   expect_lt(round(own$ci_low * 100, 1), 0)
 
   blk <- pct_block(out, "rq", "Response")
-  cell <- as.character(blk$est[[match("Total", blk$heading)]][[
+  cell <- as.character(blk$est[[match("Full Sample", blk$heading)]][[
     which(blk$col_a == "Rare")
   ]])
   expect_identical(
@@ -10150,7 +10153,7 @@ test_that("export_crosstab() writes 0% alone for a cell with no row of its own, 
 # heading row: every column right of the label columns.
 gen_data_cols <- function(path, sheet, label = "Response") {
   heading <- heading_cells(path, sheet, label)
-  seq.int(match("Total", heading), max(which(!is.na(heading))))
+  seq.int(match("Full Sample", heading), max(which(!is.na(heading))))
 }
 
 test_that("export_crosstab() widens every data column under an interval (XB-05)", {
@@ -10424,4 +10427,1062 @@ test_that("export_crosstab() takes variance_display after variance and before co
     eval(formals(export_crosstab)$variance_display),
     c("cell", "row")
   )
+})
+
+# 35. The Total column, missing data and the block row order -------------------
+# The Total column takes the heading `total_label`. Its NULL default reads
+# `Full Sample`, and `Total` on a domain-restricted design. Its spanner cell
+# is empty, and show_total = FALSE removes the group (spec 3.9). na.rm = FALSE
+# adds a `na_label` response row and a `na_label` banner level, which faces
+# the floor like any other (spec 3.13). Expected cell strings are built here
+# from surveycore::get_freqs() and round(), not with the package formatters.
+
+# The domain snippet of the test-spec: the design is restricted to group A.
+add_domain <- function(d) {
+  d@data[[surveycore::SURVEYCORE_DOMAIN_COL]] <- d@data$group == "A"
+  d
+}
+
+# The banner `gen_na` of the test-spec: 120 Male, 70 Female and 10 missing
+# rows, coded 1 and 2. guard_design() labels q1 and group, and `gen_na` gets
+# the variable label "Gender", so no missing-label warning fires.
+add_gen_na_fixture <- function(d) {
+  d <- guard_design(d)
+  d@data$gen_na <- c(rep(1, 120), rep(2, 70), rep(NA, 10))
+  d <- surveycore::set_val_labels(d, gen_na = c(Male = 1, Female = 2))
+  surveycore::set_var_label(d, gen_na = "Gender")
+}
+
+# q1 with a missing value on every 20th row, so every design, twophase
+# included, tabulates some missing rows.
+add_q1_missing <- function(d) {
+  d@data$q1[seq(5L, nrow(d@data), by = 20L)] <- NA_character_
+  d
+}
+
+# The get_freqs() rows of q1 at na.rm, over the whole sample when `banner` is
+# NULL, else by `banner`. A missing level reads `na_label`, the vocabulary of
+# the sheet.
+na_oracle <- function(d, banner = NULL, na_label = "No answer") {
+  ref <- if (is.null(banner)) {
+    suppressWarnings(
+      surveycore::get_freqs(d, q1, na.rm = FALSE),
+      classes = oracle_classes
+    )
+  } else {
+    suppressWarnings(
+      surveycore::get_freqs(
+        d,
+        q1,
+        group = !!rlang::sym(banner),
+        na.rm = FALSE
+      ),
+      classes = oracle_classes
+    )
+  }
+  level <- if (is.null(banner)) {
+    rep(NA_character_, nrow(ref))
+  } else {
+    as.character(ref[[banner]])
+  }
+  value <- as.character(ref$q1)
+  data.frame(
+    level = ifelse(is.na(level), na_label, level),
+    value = ifelse(is.na(value), na_label, value),
+    pct = ref$pct,
+    n = ref$n,
+    stringsAsFactors = FALSE
+  )
+}
+
+# Column A of one sheet from row 1 through its last written row, with a blank
+# cell read as "". An unwritten cell reads back as NA and a written empty
+# string can read back as "", so the two are made one.
+col_a_text <- function(path, sheet) {
+  col_a <- sheet_col_a(path, sheet)
+  col_a[is.na(col_a)] <- ""
+  col_a[seq_len(max(which(nzchar(col_a))))]
+}
+
+test_that("export_crosstab() heads the Total column with total_label (XH-08)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    # The default reads `Full Sample` only while the design carries no domain
+    # column.
+    expect_false(
+      surveycore::SURVEYCORE_DOMAIN_COL %in% names(d@data),
+      label = paste0(nm, ": no domain column")
+    )
+
+    fresh_path(out)
+    crosstab_quiet(d, vars = q1, banner = group, file_name = out, min_eff_n = 0)
+    heading <- heading_cells(out, "q1")
+    expect_identical(
+      heading[[2L]],
+      "Full Sample",
+      label = paste0(nm, ": default")
+    )
+    expect_false("Total" %in% heading, label = paste0(nm, ": no Total heading"))
+
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = group,
+      file_name = out,
+      min_eff_n = 0,
+      total_label = "General Population"
+    )
+    heading <- heading_cells(out, "q1")
+    expect_identical(
+      heading[[2L]],
+      "General Population",
+      label = paste0(nm, ": supplied label")
+    )
+    expect_false(
+      any(c("Full Sample", "Total") %in% heading),
+      label = paste0(nm, ": no default heading")
+    )
+  }
+})
+
+test_that("export_crosstab() heads the Total column `Total` on a restricted design (XH-08a)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_fixture(designs[[nm]])
+
+    # The two calls differ in the domain column alone.
+    fresh_path(out)
+    crosstab_quiet(
+      add_domain(d),
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0
+    )
+    restricted <- heading_cells(out, "q1")
+
+    fresh_path(out)
+    crosstab_quiet(d, vars = q1, banner = gen, file_name = out, min_eff_n = 0)
+    full <- heading_cells(out, "q1")
+
+    expect_identical(restricted[[2L]], "Total", label = paste0(nm, ": domain"))
+    expect_false(
+      "Full Sample" %in% restricted,
+      label = paste0(nm, ": no Full Sample on the restricted design")
+    )
+    expect_identical(
+      full[[2L]],
+      "Full Sample",
+      label = paste0(nm, ": no domain")
+    )
+    expect_false(
+      "Total" %in% full,
+      label = paste0(nm, ": no Total on the unrestricted design")
+    )
+  }
+})
+
+test_that("export_crosstab() uses a supplied total_label on a restricted design (XH-08b)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_domain(add_gen_fixture(designs[[nm]]))
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      total_label = "Registered Voters"
+    )
+    heading <- heading_cells(out, "q1")
+    expect_identical(
+      heading[[2L]],
+      "Registered Voters",
+      label = paste0(nm, ": the supplied label")
+    )
+    expect_false(
+      any(c("Total", "Full Sample") %in% heading),
+      label = paste0(nm, ": neither default")
+    )
+  }
+})
+
+test_that("export_crosstab() leaves the Total column's spanner cell empty (XH-09)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_fixture(designs[[nm]])
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      show_total = TRUE
+    )
+    heading <- heading_cells(out, "q1")
+    spanner <- spanner_cells(out, "q1")
+    expect_identical(
+      heading[[2L]],
+      "Full Sample",
+      label = paste0(nm, ": heading")
+    )
+    expect_true(
+      is.na(spanner[[2L]]) || !nzchar(spanner[[2L]]),
+      label = paste0(nm, ": the spanner cell is empty")
+    )
+    # The banner spanner still reads its label, so the spanner row is there.
+    expect_identical(spanner[[3L]], "Gender", label = paste0(nm, ": banner"))
+    expect_false("Total" %in% spanner, label = paste0(nm, ": no Total spanner"))
+  }
+})
+
+test_that("export_crosstab() show_total = FALSE removes the Total group, on the single-response route alone because the column groups reach the header writer unread (XH-09a)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  # The column groups are built before the block preamble, and the three
+  # render routes pass them on unread, so the routes cannot differ here.
+  # XM-14 covers SATA and battery where the routes do differ.
+  for (nm in names(designs)) {
+    d <- add_gen_fixture(designs[[nm]])
+
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      show_total = FALSE
+    )
+    without <- heading_cells(out, "q1")
+    spanner <- spanner_cells(out, "q1")
+
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      show_total = TRUE
+    )
+    with <- heading_cells(out, "q1")
+
+    expect_false(
+      any(c("Full Sample", "Total") %in% without),
+      label = paste0(nm, ": no total heading")
+    )
+    # The first data column is the first banner level, so no group is the
+    # total group, not even an empty one.
+    expect_identical(
+      without[[2L]],
+      "Male",
+      label = paste0(nm, ": first column")
+    )
+    expect_identical(spanner[[2L]], "Gender", label = paste0(nm, ": spanner"))
+    expect_identical(
+      sum(!is.na(without)),
+      sum(!is.na(with)) - 1L,
+      label = paste0(nm, ": one column fewer")
+    )
+  }
+})
+
+test_that("export_crosstab() na.rm = FALSE adds a `No answer` response row (XH-11)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_q1_missing(guard_design(designs[[nm]]))
+    ref <- na_oracle(d)
+    expect_true(
+      "No answer" %in% ref$value,
+      label = paste0(nm, ": the oracle holds a missing level")
+    )
+
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = group,
+      file_name = out,
+      min_eff_n = 0,
+      na.rm = FALSE
+    )
+    rows <- sheet_rows(out, "q1")
+    kept_na <- estimate_rows(rows, heading_index(rows), 2L)
+
+    fresh_path(out)
+    crosstab_quiet(d, vars = q1, banner = group, file_name = out, min_eff_n = 0)
+    rows <- sheet_rows(out, "q1")
+    dropped_na <- estimate_rows(rows, heading_index(rows), 2L)
+
+    labels <- as.character(kept_na[[1L]])
+    expect_identical(labels, ref$value, label = paste0(nm, ": response rows"))
+    expect_identical(
+      labels[[length(labels)]],
+      "No answer",
+      label = paste0(nm, ": the last row")
+    )
+    expect_identical(
+      nrow(kept_na),
+      nrow(dropped_na) + 1L,
+      label = paste0(nm, ": one row more than at na.rm = TRUE")
+    )
+    expect_false(
+      "No answer" %in% as.character(dropped_na[[1L]]),
+      label = paste0(nm, ": no missing row at na.rm = TRUE")
+    )
+  }
+})
+
+test_that("export_crosstab() na.rm = FALSE adds a `No answer` banner column (XH-12) [numerical]", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_na_fixture(designs[[nm]])
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen_na,
+      file_name = out,
+      min_eff_n = 0,
+      na.rm = FALSE
+    )
+    heading <- heading_cells(out, "q1")
+    expect_identical(
+      heading[!is.na(heading)],
+      c("Response", "Full Sample", "Male", "Female", "No answer"),
+      label = paste0(nm, ": headings")
+    )
+
+    # The missing-value column carries its own counts, from get_effective_n()
+    # at na.rm = FALSE, so it has a row in the counts frame.
+    counts <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen_na, na.rm = FALSE),
+      classes = oracle_classes
+    )
+    na_counts <- counts[is.na(counts$gen_na), ]
+    j <- match("No answer", heading)
+    cells <- ss_cells(out, col = j)
+    expect_identical(
+      cells$n,
+      as.integer(na_counts$n),
+      label = paste0(nm, ": n")
+    )
+    expect_equal(
+      cells$n_eff,
+      round(na_counts$n_eff, 1L),
+      tolerance = 1e-10,
+      label = paste0(nm, ": n_eff")
+    )
+
+    # Each estimate cell of the column equals get_freqs() at na.rm = FALSE.
+    ref <- na_oracle(d, "gen_na")
+    col_rows <- ref[ref$level == "No answer", ]
+    rows <- sheet_rows(out, "q1")
+    est <- estimate_rows(rows, heading_index(rows), 2L)
+    for (r in seq_len(nrow(est))) {
+      value <- as.character(est[[1L]][[r]])
+      own <- col_rows[col_rows$value == value, ]
+      expect_identical(
+        as.character(est[[j]][[r]]),
+        expected_pct(col_rows, own, 1L),
+        label = paste0(nm, ": ", value, " in No answer")
+      )
+    }
+  }
+})
+
+test_that("export_crosstab() na_label names the missing row and the missing column (XH-13)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_q1_missing(add_gen_na_fixture(designs[[nm]]))
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen_na,
+      file_name = out,
+      min_eff_n = 0,
+      na.rm = FALSE,
+      na_label = "Skipped"
+    )
+    rows <- sheet_rows(out, "q1")
+    heading <- heading_cells(out, "q1")
+    est <- estimate_rows(rows, heading_index(rows), 2L)
+    labels <- as.character(est[[1L]])
+
+    expect_identical(
+      labels[[length(labels)]],
+      "Skipped",
+      label = paste0(nm, ": the response row")
+    )
+    expect_identical(
+      heading[[length(heading[!is.na(heading)])]],
+      "Skipped",
+      label = paste0(nm, ": the banner heading")
+    )
+    expect_false(
+      "No answer" %in% sheet_text(out, "q1"),
+      label = paste0(nm, ": no default label")
+    )
+  }
+})
+
+test_that("export_crosstab() withholds a missing-value banner column below the floor (XH-14)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_na_fixture(designs[[nm]])
+    counts <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen_na, na.rm = FALSE),
+      classes = oracle_classes
+    )
+    na_eff <- counts$n_eff[is.na(counts$gen_na)]
+    expect_lt(na_eff, 100, label = paste0(nm, ": the missing level is small"))
+
+    fresh_path(out)
+    # On twophase every gen_na level is below 100, so the banner-all warning
+    # fires there too. Both classes are asserted elsewhere.
+    suppressWarnings(
+      crosstab_quiet(
+        d,
+        vars = q1,
+        banner = gen_na,
+        file_name = out,
+        min_eff_n = 100,
+        na.rm = FALSE
+      ),
+      classes = c(
+        "surveyreports_warning_subgroup_withheld",
+        "surveyreports_warning_banner_all_withheld"
+      )
+    )
+    expect_false(
+      "No answer" %in% heading_cells(out, "q1"),
+      label = paste0(nm, ": the column is absent")
+    )
+    expect_true(
+      withheld_line("No answer", "gen_na", na_eff, 100) %in%
+        about_withheld(out),
+      label = paste0(nm, ": the withheld list names it")
+    )
+  }
+})
+
+test_that("export_crosstab() writes a block with zero data columns (XX-13)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  floor_n <- 100
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    # The floor sits above every group level and at or below the full
+    # sample, so the full-sample warning does not fire.
+    group_eff <- suppressWarnings(
+      surveycore::get_effective_n(d, group = group),
+      classes = oracle_classes
+    )
+    expect_true(
+      all(group_eff$n_eff < floor_n),
+      label = paste0(nm, ": every level below")
+    )
+    expect_gte(full_counts_oracle(d)$n_eff, floor_n)
+
+    fresh_path(out)
+    # Exactly two warnings, both true. The outer expect_no_warning() fails
+    # when a third arrives.
+    expect_no_warning(
+      expect_warning(
+        expect_warning(
+          result <- crosstab_quiet(
+            d,
+            vars = q1,
+            banner = group,
+            file_name = out,
+            min_eff_n = floor_n,
+            show_total = FALSE
+          ),
+          class = "surveyreports_warning_banner_all_withheld"
+        ),
+        class = "surveyreports_warning_subgroup_withheld"
+      )
+    )
+
+    expect_identical(result, out, label = paste0(nm, ": the path"))
+    expect_true(
+      "q1" %in% openxlsx2::wb_load(out)$sheet_names,
+      label = paste0(nm, ": the file opens")
+    )
+
+    rows <- sheet_rows(out, "q1")
+    data_cells <- unlist(rows[, -1L, drop = FALSE])
+    expect_true(
+      all(is.na(data_cells) | !nzchar(as.character(data_cells))),
+      label = paste0(nm, ": no data cell")
+    )
+    expect_identical(
+      col_a_text(out, "q1"),
+      c(
+        "Question one",
+        "",
+        "Response",
+        ss_labels,
+        as.character(oracle_freqs(d, "q1")$q1)
+      ),
+      label = paste0(nm, ": column A")
+    )
+  }
+})
+
+test_that("export_crosstab() drops an all-NA variable under na.rm = FALSE (XX-17)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- set_all_na(guard_design(designs[[nm]]), "sata_a")
+    d@data$all_na_2 <- NA_character_
+
+    fresh_path(out)
+    # all_na_var and all_na_2 carry no variable label. The missing-label
+    # warning reads the frequency frame, so it names neither; it is not
+    # under test here.
+    cnd <- suppressWarnings(
+      expect_warning(
+        result <- crosstab_quiet(
+          d,
+          vars = c(q1, all_na_var, sata_a, sata_b, sata_c),
+          banner = group,
+          file_name = out,
+          min_eff_n = 0,
+          na.rm = FALSE
+        ),
+        class = "surveyreports_warning_all_na_dropped"
+      ),
+      classes = "surveyreports_warning_missing_variable_label"
+    )
+    expect_identical(result, out, label = paste0(nm, ": the path"))
+    msg <- conditionMessage(cnd)
+    expect_lt(
+      regexpr("all_na_var", msg, fixed = TRUE),
+      regexpr("sata_a", msg, fixed = TRUE),
+      label = paste0(nm, ": all_na_var named before sata_a")
+    )
+    expect_identical(
+      data_sheets(out),
+      c("q1", "sata_b"),
+      label = paste0(nm, ": sheets")
+    )
+    sata_a_col <- col_a_text(out, "sata_b")
+    expect_true(
+      all(c("Option B", "Option C") %in% sata_a_col),
+      label = paste0(nm, ": the surviving items")
+    )
+    for (sheet in c("q1", "sata_b")) {
+      text <- sheet_text(out, sheet)
+      expect_false(
+        any(c("all_na_var", "sata_a", "Option A") %in% text),
+        label = paste0(nm, ", ", sheet, ": no dropped variable named")
+      )
+    }
+
+    fresh_path(out)
+    cnd <- suppressWarnings(
+      expect_error(
+        crosstab_quiet(
+          d,
+          vars = c(all_na_var, all_na_2),
+          banner = group,
+          file_name = out,
+          min_eff_n = 0,
+          na.rm = FALSE
+        ),
+        class = "surveyreports_error_vars_all_na"
+      ),
+      classes = "surveyreports_warning_missing_variable_label"
+    )
+    expect_false(
+      inherits(cnd, "surveycore_error_all_na"),
+      label = paste0(nm, ": no surveycore error")
+    )
+    expect_false(file.exists(out), label = paste0(nm, ": no file"))
+  }
+})
+
+test_that("export_crosstab() drops an all-NA variable under na.rm = FALSE with an interaction", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_reg_fixture(add_gen_fixture(designs[[nm]]))
+    fresh_path(out)
+    suppressWarnings(
+      expect_warning(
+        crosstab_quiet(
+          d,
+          vars = c(q1, all_na_var),
+          banner = c(gen, reg),
+          interactions = list(c("gen", "reg")),
+          file_name = out,
+          min_eff_n = 0,
+          na.rm = FALSE
+        ),
+        class = "surveyreports_warning_all_na_dropped"
+      ),
+      classes = "surveyreports_warning_missing_variable_label"
+    )
+    expect_identical(data_sheets(out), "q1", label = paste0(nm, ": sheets"))
+  }
+})
+
+test_that("export_crosstab() writes the four glossary terms true of the workbook (XA-05)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    fresh_path(out)
+    # The floor of 50 withholds `B` on taylor, replicate and nonprob, and
+    # every `group` level on twophase. The glossary does not depend on that.
+    suppressWarnings(
+      crosstab_quiet(
+        d,
+        vars = q1,
+        banner = group,
+        file_name = out,
+        min_eff_n = 50,
+        variance = NULL
+      ),
+      classes = c(
+        "surveyreports_warning_subgroup_withheld",
+        "surveyreports_warning_banner_all_withheld"
+      )
+    )
+    glossary <- about_glossary(about_sheet(out))
+    expect_identical(
+      glossary,
+      c(
+        "Unweighted sample size" = glossary_text$unweighted,
+        "Effective sample size (ESS)" = glossary_text$ess,
+        "Why a column is missing" = glossary_missing_text(50),
+        "Percentages" = glossary_text$pct
+      ),
+      label = paste0(nm, ": the four terms and their texts")
+    )
+    expect_false(
+      "Confidence intervals" %in% names(glossary),
+      label = paste0(nm, ": no interval entry")
+    )
+  }
+})
+
+test_that("export_crosstab() flips the two conditional glossary terms (XA-05a)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    fresh_path(out)
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = group,
+      file_name = out,
+      min_eff_n = 0,
+      variance = "ci"
+    )
+    glossary <- about_glossary(about_sheet(out))
+    expect_identical(
+      glossary,
+      c(
+        "Unweighted sample size" = glossary_text$unweighted,
+        "Effective sample size (ESS)" = glossary_text$ess,
+        "Percentages" = glossary_text$pct,
+        "Confidence intervals" = glossary_text$ci
+      ),
+      label = paste0(nm, ": the four terms and their texts")
+    )
+    expect_false(
+      "Why a column is missing" %in% names(glossary),
+      label = paste0(nm, ": no withholding entry")
+    )
+  }
+})
+
+# The XR-01 and XR-02 call: one block on its own sheet, with a base note, the
+# standard-error legend, both sample-size rows and the withheld lines under
+# the table. The floor of 50 withholds Female and keeps Male on every design.
+write_row_order <- function(d, path, display) {
+  fresh_path(path)
+  suppressWarnings(
+    crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = path,
+      base_notes = c(q1 = "Base: all adults"),
+      variance = "se",
+      show_ess = TRUE,
+      withheld_note = "every",
+      min_eff_n = 50,
+      layout = "per_question",
+      sample_size_display = display
+    ),
+    classes = "surveyreports_warning_subgroup_withheld"
+  )
+}
+
+test_that("export_crosstab() writes the block rows in order under sample_size_display = \"top\" (XR-01)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_fixture(designs[[nm]])
+    female <- gen_oracle(d, "Female")
+    expect_lt(female$n_eff, 50)
+    expect_gte(gen_oracle(d, "Male")$n_eff, 50)
+
+    write_row_order(d, out, "top")
+    expect_identical(
+      col_a_text(out, "q1"),
+      c(
+        "Question one",
+        "Base: all adults",
+        "Percentages; standard error in parentheses.",
+        "",
+        "Response",
+        ss_labels,
+        as.character(oracle_freqs(d, "q1")$q1),
+        withheld_line("Female", "gen", female$n_eff, 50)
+      ),
+      label = paste0(nm, ": column A")
+    )
+  }
+})
+
+test_that("export_crosstab() writes the block rows in order under sample_size_display = \"bottom\" (XR-02)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_gen_fixture(designs[[nm]])
+    female <- gen_oracle(d, "Female")
+
+    write_row_order(d, out, "bottom")
+    expect_identical(
+      col_a_text(out, "q1"),
+      c(
+        "Question one",
+        "Base: all adults",
+        "Percentages; standard error in parentheses.",
+        "",
+        "Response",
+        as.character(oracle_freqs(d, "q1")$q1),
+        ss_labels,
+        withheld_line("Female", "gen", female$n_eff, 50)
+      ),
+      label = paste0(nm, ": column A")
+    )
+  }
+})
+
+# The estimate rows of the q1 block and its heading row, from a written file.
+q1_block <- function(path) {
+  rows <- sheet_rows(path, "q1")
+  h <- heading_index(rows)
+  list(
+    heading = as.character(unlist(rows[h, ])),
+    est = estimate_rows(rows, h, 2L)
+  )
+}
+
+# Checks the cells of one heading's column against get_freqs() rows, built
+# into strings with round() and paste0(). Returns the number of cells.
+expect_column_matches <- function(blk, heading, ref_rows, lbl) {
+  j <- match(heading, blk$heading)
+  expect_false(is.na(j), label = paste0(lbl, ": the column is written"))
+  for (r in seq_len(nrow(blk$est))) {
+    value <- as.character(blk$est[[1L]][[r]])
+    own <- ref_rows[as.character(ref_rows$q1) == value, ]
+    expect_identical(nrow(own), 1L, label = paste0(lbl, ": ", value, " row"))
+    expect_gt(own$n, 0L)
+    expect_identical(
+      as.character(blk$est[[j]][[r]]),
+      paste0(round(own$pct * 100, 1), "%"),
+      label = paste0(lbl, ": ", value)
+    )
+  }
+  nrow(blk$est)
+}
+
+test_that("export_crosstab() writes each Total-column estimate as get_freqs() rounds it (XN-06) [numerical]", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    fresh_path(out)
+    crosstab_quiet(d, vars = q1, banner = group, file_name = out, min_eff_n = 0)
+    ref <- oracle_freqs(d, "q1")
+    n <- expect_column_matches(q1_block(out), "Full Sample", ref, nm)
+    expect_identical(n, nrow(ref), label = paste0(nm, ": every value"))
+  }
+})
+
+test_that("export_crosstab() writes each banner-column estimate as get_freqs() rounds it (XN-07) [numerical]", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- guard_design(designs[[nm]])
+    fresh_path(out)
+    crosstab_quiet(d, vars = q1, banner = group, file_name = out, min_eff_n = 0)
+    ref <- suppressWarnings(
+      surveycore::get_freqs(d, q1, group = group),
+      classes = oracle_classes
+    )
+    blk <- q1_block(out)
+    for (level in unique(as.character(ref$group))) {
+      expect_column_matches(
+        blk,
+        level,
+        ref[as.character(ref$group) == level, ],
+        paste0(nm, ", ", level)
+      )
+    }
+  }
+})
+
+test_that("export_crosstab() writes each interaction-cell estimate as get_freqs() rounds it (XN-08) [numerical]", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_reg_fixture(add_gen_fixture(designs[[nm]]))
+    write_crossed_at(d, out, 0)
+
+    # The crossed grouping, built here from the codes and their labels.
+    gen_lab <- c("Male", "Female")[d@data$gen]
+    reg_lab <- c("North", "South")[d@data$reg]
+    d@data$cross <- paste(gen_lab, reg_lab, sep = " × ")
+    ref <- suppressWarnings(
+      surveycore::get_freqs(d, q1, group = cross),
+      classes = oracle_classes
+    )
+    blk <- q1_block(out)
+    levels <- unique(as.character(ref$cross))
+    expect_gt(length(levels), 0L)
+    for (level in levels) {
+      expect_column_matches(
+        blk,
+        level,
+        ref[as.character(ref$cross) == level, ],
+        paste0(nm, ", ", level)
+      )
+    }
+  }
+})
+
+test_that("export_crosstab() takes its arguments in the order of spec 3.1", {
+  expect_identical(
+    names(formals(export_crosstab)),
+    c(
+      "design",
+      "vars",
+      "banner",
+      "file_name",
+      "layout",
+      "interactions",
+      "min_eff_n",
+      "variance",
+      "variance_display",
+      "conf_level",
+      "sample_size_display",
+      "show_ess",
+      "decimals",
+      "show_total",
+      "total_label",
+      "na.rm",
+      "na_label",
+      "withheld_note",
+      "base_notes"
+    )
+  )
+  expect_null(formals(export_crosstab)$total_label)
+  expect_true(formals(export_crosstab)$na.rm)
+  expect_identical(formals(export_crosstab)$na_label, "No answer")
+})
+
+# The collision fixture: `gen` holds the labelled codes 1 and 2, the
+# unlabelled code 3 and missing values. Under na.rm = FALSE the code and the
+# missing values would both key as NA (spec 3.7, decision 2026-11-30).
+add_unlabelled_with_missing <- function(d) {
+  d <- add_gen_fixture(d)
+  d@data$gen <- rep(c(1, 1, 1, 1, 1, 1, 2, 2, 3, NA), length.out = 200L)
+  suppressWarnings(
+    surveycore::set_val_labels(d, gen = c(Male = 1, Female = 2)),
+    classes = "surveycore_warning_missing_labels"
+  )
+}
+
+test_that("export_crosstab() aborts when an unlabelled banner code meets missing values under na.rm = FALSE (XE-17)", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_unlabelled_with_missing(designs[[nm]])
+    # The premise: in scope, the code and the missing values are both
+    # observed, so get_effective_n() returns two NA levels.
+    ref <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen, na.rm = FALSE),
+      classes = oracle_classes
+    )
+    expect_identical(sum(is.na(ref$gen)), 2L, label = paste0(nm, ": premise"))
+
+    fresh_path(out)
+    expect_error(
+      crosstab_quiet(
+        d,
+        vars = q1,
+        banner = gen,
+        file_name = out,
+        min_eff_n = 0,
+        na.rm = FALSE
+      ),
+      class = "surveyreports_error_multiple_unlabelled_codes"
+    )
+    expect_false(file.exists(out), label = paste0(nm, ": no file"))
+
+    # An interaction part is a banner column, so the same check covers it.
+    expect_error(
+      crosstab_quiet(
+        add_reg_fixture(d),
+        vars = q1,
+        banner = c(gen, reg),
+        interactions = list(c("gen", "reg")),
+        file_name = out,
+        min_eff_n = 0,
+        na.rm = FALSE
+      ),
+      class = "surveyreports_error_multiple_unlabelled_codes"
+    )
+    expect_false(file.exists(out), label = paste0(nm, ": no file, crossed"))
+  }
+
+  d <- add_unlabelled_with_missing(designs$taylor)
+  expect_snapshot(
+    error = TRUE,
+    export_crosstab(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0,
+      na.rm = FALSE
+    )
+  )
+})
+
+test_that("export_crosstab() keeps an unlabelled banner code as its own column under na.rm = TRUE", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- add_unlabelled_with_missing(designs[[nm]])
+    ref <- suppressWarnings(
+      surveycore::get_effective_n(d, group = gen),
+      classes = oracle_classes
+    )
+    # Under na.rm = TRUE the one NA level is the unlabelled code.
+    unlabelled <- ref[is.na(ref$gen), ]
+    expect_identical(nrow(unlabelled), 1L, label = paste0(nm, ": one NA"))
+
+    fresh_path(out)
+    result <- crosstab_quiet(
+      d,
+      vars = q1,
+      banner = gen,
+      file_name = out,
+      min_eff_n = 0
+    )
+    expect_identical(result, out, label = paste0(nm, ": the path"))
+
+    rows <- sheet_rows(out, "q1")
+    h <- heading_index(rows)
+    heading <- as.character(unlist(rows[h, ]))
+    expect_identical(
+      heading[2:4],
+      c("Full Sample", "Male", "Female"),
+      label = paste0(nm, ": labelled columns")
+    )
+    # The fifth column is the unlabelled code: its heading is blank and its
+    # unweighted count is the code's own count.
+    expect_true(is.na(heading[[5L]]), label = paste0(nm, ": blank heading"))
+    expect_identical(
+      as.integer(rows[[5L]][[h + 1L]]),
+      as.integer(unlabelled$n),
+      label = paste0(nm, ": the code's count")
+    )
+  }
 })

@@ -61,9 +61,26 @@
 #'   `sample_size_display = "none"`.
 #' @param decimals A whole number, 0 or more. Number of decimal places for
 #'   displayed percentages. Default `1L`.
-#' @param show_total Logical. Whether to render a `Total` column (the
-#'   full-sample distribution) before the banner columns in every table.
-#'   Default `TRUE`.
+#' @param show_total Logical, `TRUE` (default) or `FALSE`. Whether each
+#'   table writes the column of the whole sample before the banner columns.
+#'   Its heading is `total_label`, and its spanner cell is empty. `FALSE`
+#'   writes no such column, so each table has one column fewer.
+#' @param total_label A single string, or `NULL` (default). The heading of
+#'   the column that `show_total` writes. `NULL` reads `"Total"` when the
+#'   design is restricted to a domain, because that column then holds the
+#'   rows inside the domain, and `"Full Sample"` otherwise. A supplied string
+#'   is used as given, on any design.
+#' @param na.rm Logical, `TRUE` (default) or `FALSE`. Passed to
+#'   [surveycore::get_freqs()] for every variable and every banner column.
+#'   `TRUE` leaves missing values out. `FALSE` adds a response row for the
+#'   respondents with a missing answer, and a column for the respondents with
+#'   a missing value in a banner variable. Both read `na_label`. A missing
+#'   value column is a subgroup like any other, so it is not shown when its
+#'   effective sample size is below `min_eff_n`. A variable with no
+#'   non-missing value is left out at either value.
+#' @param na_label A single string. The text of the missing-value response
+#'   row and of the missing-value banner column under `na.rm = FALSE`.
+#'   Default `"No answer"`.
 #' @param withheld_note One of `"once"` (default), `"every"`, or `"none"`.
 #'   Where the list of withheld subgroups is written. `"once"` writes it on
 #'   the `"About"` sheet. `"every"` writes it under each table. `"none"`
@@ -108,6 +125,9 @@ export_crosstab <- function(
   show_ess = TRUE,
   decimals = 1L,
   show_total = TRUE,
+  total_label = NULL,
+  na.rm = TRUE,
+  na_label = "No answer",
   withheld_note = c("once", "every", "none"),
   base_notes = NULL
 ) {
@@ -223,12 +243,21 @@ export_crosstab <- function(
 
   # 12. The banner label checks, on the banner columns the role guard kept and
   # before any estimate runs (spec 3.7).
-  .validate_banner_labels(design, banner_resolved)
+  .validate_banner_labels(design, banner_resolved, na.rm = na.rm)
 
   layout <- match.arg(layout)
   withheld_note <- match.arg(withheld_note)
   sample_size_display <- match.arg(sample_size_display)
   variance_display <- match.arg(variance_display)
+
+  # The heading of the Total column. The NULL default reads "Total" on a
+  # domain-restricted design, where the column holds in-domain estimates, and
+  # "Full Sample" on every other design. A supplied label is used as given.
+  # It is resolved here, before the counts frame is built, so the frame's
+  # Total row never carries NULL (spec 3.9).
+  if (is.null(total_label)) {
+    total_label <- if (.has_domain(design)) "Total" else "Full Sample"
+  }
 
   # The heading of each surviving banner column: its variable label, or its
   # name when no label is set (spec 3.8). A column that falls back is named
@@ -264,7 +293,9 @@ export_crosstab <- function(
     variance = variance,
     conf_level = conf_level,
     min_eff_n = min_eff_n,
-    emit_label_warning = FALSE
+    emit_label_warning = FALSE,
+    na.rm = na.rm,
+    na_label = na_label
   )
   .warn_missing_label(
     .missing_label_vars(freq_result$frame),
@@ -284,7 +315,7 @@ export_crosstab <- function(
   # The full-sample test reuses .build_withheld(), the one owner of the floor
   # comparison, on the full sample's own counts. It does not read the
   # subgroup frame, and it removes nothing (spec 3.5).
-  full_counts <- .resolve_eff_n(design)
+  full_counts <- .resolve_eff_n(design, na.rm = na.rm)
   full_sample <- .build_withheld(full_counts, min_eff_n, "")
   .emit_withholding_warnings(
     freq_result$withheld,
@@ -297,13 +328,14 @@ export_crosstab <- function(
   # owns the withheld_note decision: the withheld frame reaches the cover
   # sheet only at "once", and NULL tells it to write no withheld block
   # (spec 3.14). min_eff_n and has_banner decide the glossary entry
-  # `Why a column is missing` (spec 3.15).
+  # `Why a column is missing`, and string_cells the `Percentages` entry,
+  # because every estimate cell is a string (spec 3.15).
   wb <- .build_workbook(
     design,
     withheld = if (withheld_note == "once") freq_result$withheld else NULL,
     min_eff_n = min_eff_n,
     has_banner = TRUE,
-    string_cells = FALSE,
+    string_cells = TRUE,
     decimals = decimals,
     variance = variance
   )
@@ -377,7 +409,8 @@ export_crosstab <- function(
       banner_resolved,
       interactions,
       banner_headings,
-      show_total
+      show_total,
+      total_label
     )
     counts <- .block_counts(col_groups, freq_result$group_counts, full_counts)
 
@@ -607,11 +640,18 @@ export_crosstab <- function(
 # A column with no value labels passes, and so does a column with exactly
 # one unlabelled observed code: that code is a real subgroup whose level is
 # NA. An unlabelled code held by no row does not count. "Observed" reads
-# every row of @data. The error is raised in the caller's frame, so its
+# every row of @data. Under na.rm = FALSE a third condition aborts: one
+# unlabelled observed code and missing values in scope, which would share
+# one NA-keyed column. The error is raised in the caller's frame, so its
 # message names export_crosstab().
 #' @keywords internal
 #' @noRd
-.validate_banner_labels <- function(design, cols, call = rlang::caller_env()) {
+.validate_banner_labels <- function(
+  design,
+  cols,
+  na.rm = TRUE,
+  call = rlang::caller_env()
+) {
   for (col in cols) {
     labels <- surveycore::extract_val_labels(
       design,
@@ -659,6 +699,37 @@ export_crosstab <- function(
         call = call
       )
     }
+
+    # Under na.rm = FALSE the missing values form a level of their own, and
+    # it keys as NA, as the one unlabelled code does. So the two would share
+    # one column: count the missing level as a second unlabelled code
+    # (spec 3.7, decision 2026-11-30). The missing values are counted in
+    # scope, from get_effective_n(), so a domain or a twophase subset that
+    # holds none of them does not abort.
+    if (!na.rm && length(unlabelled) == 1L) {
+      in_scope <- .resolve_eff_n(design, group_var = col, na.rm = FALSE)
+      if (sum(is.na(in_scope$level)) >= 2L) {
+        cli::cli_abort(
+          c(
+            "x" = paste0(
+              "Banner column {.field {col}} has an observed code with no ",
+              "value label and missing values."
+            ),
+            "i" = paste0(
+              "Under {.code na.rm = FALSE} the unlabelled code ",
+              "{.val {unlabelled}} and the missing values would share one ",
+              "column."
+            ),
+            "v" = paste0(
+              "Use {.fn surveycore::set_val_labels} to label the code, or ",
+              "use {.code na.rm = TRUE}."
+            )
+          ),
+          class = "surveyreports_error_multiple_unlabelled_codes",
+          call = call
+        )
+      }
+    }
   }
   invisible(TRUE)
 }
@@ -698,7 +769,9 @@ export_crosstab <- function(
 # the frame, built from column names. Its `spanner` is the display text, built
 # from banner_headings, a character vector of headings named by banner column
 # (spec 3.8): `Gender`, and `Gender x Region` for an interaction. When
-# `show_total` is TRUE, the Total group comes first.
+# `show_total` is TRUE, the Total group comes first. Its heading is the
+# resolved `total_label` and its spanner is empty (spec 3.9). When
+# `show_total` is FALSE, no Total group is built at all.
 #' @keywords internal
 #' @noRd
 .build_col_groups <- function(
@@ -706,7 +779,8 @@ export_crosstab <- function(
   banner_resolved,
   interactions,
   banner_headings,
-  show_total = TRUE
+  show_total = TRUE,
+  total_label = "Full Sample"
 ) {
   col_groups <- list()
 
@@ -750,7 +824,10 @@ export_crosstab <- function(
   }
 
   if (show_total) {
-    col_groups <- c(list(.total_col_group()), col_groups)
+    col_groups <- c(
+      list(.total_col_group(total_label, spanner = "")),
+      col_groups
+    )
   }
   col_groups
 }
