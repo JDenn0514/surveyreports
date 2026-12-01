@@ -2766,3 +2766,82 @@ test_that("export_topline() still writes its Total row of 100% cells", {
     )
   }
 })
+
+# 19. House style: the About sheet of a collection -----------------------------
+# The About sheet takes house style B1 in both export functions (spec
+# 3.21.5). The readers are in helper-house-style.R. TY-01 to TY-09 and TY-11,
+# the "Topline" sheet itself, belong to a later change.
+
+test_that("export_topline() styles the About sheet of a collection (TY-10)", {
+  skip_if_not_installed("surveycore")
+  w1 <- surveycore::set_dataset_metadata(
+    make_all_designs(seed = 42)$taylor,
+    vendor = "Vendor One",
+    survey_name = "Wave 1 Survey",
+    field_end = "2024-01-31",
+    field_start = "2024-01-02"
+  )
+  w2 <- surveycore::set_dataset_metadata(
+    make_all_designs(seed = 7)$taylor,
+    field_period = "Summer 2024",
+    data_name = "Wave 2 Data",
+    survey_name = "Wave 2 Survey",
+    vendor = "Vendor Two",
+    field_start = "2024-06-01"
+  )
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  export_topline(cover_collection(w1, w2), vars = q1, file_name = out)
+
+  about <- about_sheet(out)
+  expect_identical(about$A[c(1L, 2L, 8L)], c("Key", "w1", "w2"))
+  wb <- openxlsx2::wb_load(out)
+  heading <- list(
+    font = "Calibri",
+    size = 11,
+    bold = TRUE,
+    colour = hs_navy,
+    fill = "FFDDE5F0",
+    h = "left",
+    v = "center",
+    wrap = TRUE,
+    bottom = hs_rule_heading
+  )
+  for (row in c(1L, 2L, 8L)) {
+    for (col in 1:2) {
+      expect_hs_style(wb, "About", row, col, heading, "collection")
+    }
+  }
+
+  # Each wave block is boxed from its wave-name row to its last key row.
+  waves <- list(w1 = 2:6, w2 = 8:13)
+  for (w in names(waves)) {
+    rows <- waves[[w]]
+    for (col in 1:2) {
+      expect_identical(
+        hs_style_at(wb, "About", min(rows), col)$top,
+        hs_box,
+        label = paste0(w, ": box top, column ", col)
+      )
+      expect_identical(
+        hs_style_at(wb, "About", max(rows), col)$bottom,
+        hs_box,
+        label = paste0(w, ": box bottom, column ", col)
+      )
+    }
+    for (row in rows) {
+      expect_identical(
+        hs_style_at(wb, "About", row, 1L)$left,
+        hs_box,
+        label = paste0(w, ": A", row, " left")
+      )
+      expect_identical(
+        hs_style_at(wb, "About", row, 2L)$right,
+        hs_box,
+        label = paste0(w, ": B", row, " right")
+      )
+    }
+  }
+
+  expect_identical(hs_widths(wb, "About")[1:2], c(44L, 90L))
+  expect_true(hs_grid_hidden(wb, "About"))
+})

@@ -1320,8 +1320,24 @@
   decimals = 1L,
   variance = NULL
 ) {
+  style <- .build_house_style()
   wb <- openxlsx2::wb_workbook()
-  wb <- openxlsx2::wb_add_worksheet(wb, "About")
+  # The base font of spec 3.21.2. openxlsx2 ties the first font entry to the
+  # theme's minor scheme, and Excel then shows the theme font in place of
+  # the named one, so the scheme element is removed (gap 20).
+  wb <- openxlsx2::wb_set_base_font(
+    wb,
+    font_size = style$size,
+    font_color = openxlsx2::wb_color(hex = style$colours$black),
+    font_name = style$font
+  )
+  wb$styles_mgr$styles$fonts[[1L]] <- sub(
+    "<scheme val=\"minor\"/>",
+    "",
+    wb$styles_mgr$styles$fonts[[1L]],
+    fixed = TRUE
+  )
+  wb <- openxlsx2::wb_add_worksheet(wb, "About", grid_lines = FALSE)
   .write_cover_sheet(
     wb,
     design,
@@ -1364,9 +1380,9 @@
 # - The block headings are the block names of the spec 3.14 table.
 # - The withheld rows put `Minimum effective sample size` and `Not shown` in
 #   column A and the value or line in column B, as Key / Value pairs.
-# - Column A is 44 characters wide and column B is 12, the label and data
-#   widths of spec 3.16, which spec 3.14 cites. Text in column B overflows
-#   into the empty columns to its right. No cell is merged and none wraps.
+# - Column A is 44 characters wide and column B is 90 (spec 3.21.2). Each
+#   block is a small table in the house style of spec 3.21.5, with wrap on
+#   and top alignment in the body. No cell is merged.
 # - The `Percentages` entry quotes the floor and ceiling strings of
 #   .fmt_pct_limits() at `decimals`, so its examples match the cells (spec
 #   3.15). Spec 2.2 gives a seven-argument signature with no `decimals`; this
@@ -1395,11 +1411,13 @@
     field_period = "Field period"
   )
 
-  cover_rows <- function(a, b = NA_character_, bold = FALSE) {
+  # `role` is the row's place in its block: "heading", "body", or "term" for
+  # a glossary row, whose column A is bold (spec 3.21.5).
+  cover_rows <- function(a, b = NA_character_, role = "body") {
     data.frame(
       A = a,
       B = b,
-      bold = rep(bold, length(a)),
+      role = rep(role, length(a)),
       stringsAsFactors = FALSE
     )
   }
@@ -1428,7 +1446,7 @@
   if (S7::S7_inherits(design, surveycore::survey_collection)) {
     for (wave in names(design@surveys)) {
       blocks[[length(blocks) + 1L]] <- rbind(
-        cover_rows(wave, bold = TRUE),
+        cover_rows(wave, role = "heading"),
         survey_rows(design@surveys[[wave]])
       )
     }
@@ -1445,7 +1463,7 @@
       lines <- "None"
     }
     blocks[[length(blocks) + 1L]] <- rbind(
-      cover_rows("Subgroups not shown", bold = TRUE),
+      cover_rows("Subgroups not shown", role = "heading"),
       cover_rows(
         "Minimum effective sample size",
         format(min_eff_n, scientific = FALSE, trim = TRUE)
@@ -1515,16 +1533,31 @@
     )
   }
   blocks[[length(blocks) + 1L]] <- rbind(
-    cover_rows("What these numbers mean", bold = TRUE),
-    cover_rows(names(glossary), unname(glossary))
+    cover_rows("What these numbers mean", role = "heading"),
+    cover_rows(names(glossary), unname(glossary), role = "term")
   )
 
-  # One blank row between two blocks, none after the last.
-  body <- blocks[[1L]]
-  for (block in blocks[-1L]) {
-    body <- rbind(body, cover_rows(NA_character_), block)
+  # The `Key` / `Value` row heads the first block when that block has no
+  # heading of its own: the survey block of a single design. Otherwise it
+  # stands alone, as a block of one heading row, directly above the next
+  # block (spec 3.21.5). One blank row separates two other blocks, and none
+  # follows the last.
+  key_row <- cover_rows("Key", "Value", role = "heading")
+  standalone <- blocks[[1L]]$role[[1L]] == "heading"
+  if (standalone) {
+    blocks <- c(list(key_row), blocks)
+  } else {
+    blocks[[1L]] <- rbind(key_row, blocks[[1L]])
   }
-  rows <- rbind(cover_rows("Key", "Value", bold = TRUE), body)
+  rows <- NULL
+  starts <- integer(length(blocks))
+  for (k in seq_along(blocks)) {
+    if (k > 1L && !(standalone && k == 2L)) {
+      rows <- rbind(rows, cover_rows(NA_character_))
+    }
+    starts[[k]] <- if (is.null(rows)) 1L else nrow(rows) + 1L
+    rows <- rbind(rows, blocks[[k]])
+  }
 
   wb <- openxlsx2::wb_add_data(
     wb,
@@ -1535,26 +1568,31 @@
     col_names = FALSE,
     na.strings = NULL
   )
-  wb <- openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = "A1:B1",
-    bold = TRUE
-  )
-  for (row in which(rows$bold)[-1L]) {
-    wb <- openxlsx2::wb_add_font(
-      wb,
-      sheet = sheet,
-      dims = openxlsx2::wb_dims(rows = row, cols = 1L),
-      bold = TRUE
-    )
-  }
-  openxlsx2::wb_set_col_widths(
+  style <- .build_house_style()
+  wb <- openxlsx2::wb_set_col_widths(
     wb,
     sheet = sheet,
     cols = 1:2,
-    widths = c(44, 12)
+    widths = style$widths$about
   )
+
+  # Each block is styled as a small two-column table (spec 3.21.5).
+  for (k in seq_along(blocks)) {
+    role <- blocks[[k]]$role
+    at <- starts[[k]] + seq_along(role) - 1L
+    wb <- .write_block_style(
+      wb,
+      sheet,
+      list(
+        kind = "about",
+        heading = at[role == "heading"],
+        body = at[role != "heading"],
+        term = role[role != "heading"] == "term"
+      ),
+      style
+    )
+  }
+  wb
 }
 
 # -- Suppression footnote writer -----------------------------------------------
@@ -1922,9 +1960,8 @@
 # of `counts` from column label_cols + 1, in the order of `counts`. The
 # unweighted row carries n; the effective row carries n_eff at one decimal and
 # is written only when `show_ess` is TRUE. A zero-row `counts` frame writes the
-# labels and no data cell. The label cell and the data cells of each row are
-# italic and one point smaller than the workbook's base font, which an
-# estimate cell uses (spec 3.4). A blank second label column takes no style.
+# labels and no data cell. It writes values only: the caller's
+# .write_block_style() sets the style of both rows (spec 3.21.7).
 # Returns list(wb = , next_row = ).
 #' @keywords internal
 #' @noRd
@@ -1943,10 +1980,6 @@
       values = round(counts$n_eff, 1L)
     )
   }
-
-  base <- openxlsx2::wb_get_base_font(wb)
-  size <- as.numeric(base$size$val) - 1
-  styled_cols <- c(1L, label_cols + seq_len(nrow(counts)))
 
   row <- start_row
   for (r in rows) {
@@ -1968,16 +2001,561 @@
         col_names = FALSE
       )
     }
-    wb <- openxlsx2::wb_add_font(
-      wb,
-      sheet = sheet,
-      dims = openxlsx2::wb_dims(rows = row, cols = styled_cols),
-      name = base$name$val,
-      size = size,
-      italic = TRUE
-    )
     row <- row + 1L
   }
 
   list(wb = wb, next_row = row)
+}
+
+# -- House style ---------------------------------------------------------------
+# The three helpers of spec 3.21.7. .build_house_style() is the one place
+# that holds a colour, a font size, a border style, a fill, a width or a row
+# height constant. .write_block_style() applies it to one block from a record
+# of the block's rows, and .build_row_height() gives the height of a row
+# whose text sits in a merged range.
+
+# The house style B1 of spec 3.21: every colour, font, fill, alignment,
+# number format, border, column width and row-height constant, keyed by
+# element. A colour is stored as ARGB, with alpha FF (spec 3.21.1). An
+# element is a list of size, bold, italic, colour, fill, h, v, wrap, indent
+# and numfmt; "" means none, and an empty h or v is general alignment.
+#' @keywords internal
+#' @noRd
+.build_house_style <- function() {
+  colours <- list(
+    navy = "FF1F3864",
+    spanner = "FFC8D4E6",
+    heading = "FFDDE5F0",
+    stripe = "FFEDF1F8",
+    box = "FF7F7F7F",
+    note = "FF404040",
+    interval = "FF595959",
+    white = "FFFFFFFF",
+    black = "FF000000"
+  )
+  element <- function(
+    size = 11,
+    bold = FALSE,
+    italic = FALSE,
+    colour = colours$black,
+    fill = "",
+    h = "",
+    v = "",
+    wrap = FALSE,
+    indent = 0L
+  ) {
+    list(
+      size = size,
+      bold = bold,
+      italic = italic,
+      colour = colour,
+      fill = fill,
+      h = h,
+      v = v,
+      wrap = wrap,
+      indent = indent
+    )
+  }
+  rule <- function(style, colour) list(style = style, colour = colour)
+  note <- element(
+    10,
+    italic = TRUE,
+    colour = colours$note,
+    h = "left",
+    v = "center",
+    wrap = TRUE
+  )
+
+  list(
+    font = "Calibri",
+    size = 11,
+    colours = colours,
+    elements = list(
+      # Crosstab question block, spec 3.21.3.
+      title = element(
+        12,
+        bold = TRUE,
+        colour = colours$white,
+        fill = colours$navy,
+        h = "left",
+        v = "center",
+        wrap = TRUE,
+        indent = 1L
+      ),
+      note = note,
+      withheld = note,
+      spanner = element(
+        bold = TRUE,
+        colour = colours$navy,
+        fill = colours$spanner,
+        h = "center",
+        v = "center",
+        wrap = TRUE
+      ),
+      spanner_empty = element(),
+      heading_label = element(
+        bold = TRUE,
+        colour = colours$navy,
+        fill = colours$heading,
+        h = "left",
+        v = "center",
+        wrap = TRUE
+      ),
+      heading_data = element(
+        bold = TRUE,
+        colour = colours$navy,
+        fill = colours$heading,
+        h = "center",
+        v = "center",
+        wrap = TRUE
+      ),
+      sample_size_label = element(
+        10,
+        italic = TRUE,
+        colour = colours$note,
+        h = "left",
+        v = "center"
+      ),
+      sample_size_number = element(
+        10,
+        italic = TRUE,
+        colour = colours$note,
+        h = "right",
+        v = "center"
+      ),
+      label = element(h = "left", v = "center", wrap = TRUE),
+      item_label = element(bold = TRUE, h = "left", v = "top", wrap = TRUE),
+      estimate = element(h = "right", v = "center", wrap = TRUE),
+      # The second run of an estimate cell under variance_display = "cell".
+      interval = element(9, colour = colours$interval),
+      variance = element(
+        9,
+        colour = colours$interval,
+        h = "right",
+        v = "center",
+        wrap = TRUE
+      ),
+      # About sheet, spec 3.21.5.
+      about_heading = element(
+        bold = TRUE,
+        colour = colours$navy,
+        fill = colours$heading,
+        h = "left",
+        v = "center",
+        wrap = TRUE
+      ),
+      about_body = element(h = "left", v = "top", wrap = TRUE),
+      about_term = element(bold = TRUE, h = "left", v = "top", wrap = TRUE)
+    ),
+    stripe = colours$stripe,
+    # The number formats of the two sample-size rows, in row order.
+    numfmts = c(unweighted = "#,##0", effective = "#,##0.0"),
+    # The rules of spec 3.21.3, and the box and heading rule of spec 3.21.5.
+    rules = list(
+      heading = rule("medium", colours$navy),
+      counts = rule("thin", colours$navy),
+      box = rule("thin", colours$box),
+      edge = rule("medium", colours$navy)
+    ),
+    # Column widths in characters (spec 3.21.2). A data column under
+    # variance = "ci" is ci_base + ci_step * decimals (spec 3.16).
+    widths = list(
+      label = 44,
+      battery_response = 20,
+      data = 12,
+      ci_base = 15,
+      ci_step = 2,
+      about = c(44, 90)
+    ),
+    # The row-height constants of spec 3.21.6: the line height per point,
+    # the padding, the width factor for bold text, the fixed height of the
+    # heading row and the interval row, and the spanner's minimum lines.
+    heights = list(
+      line = 1.35,
+      pad = 4,
+      bold = 0.9,
+      fixed = 30,
+      spanner_lines = 2L
+    )
+  )
+}
+
+# The row height of spec 3.21.6, in points, for one cell of a computed row:
+# ceiling(lines * 1.35 * size + 4), with at least `min_lines` lines. `width`
+# is the width set on the column in characters, or the sum of the widths of a
+# merged range. The line count:
+# 1. Characters per line: max(1, floor((width - 1) * 11 / size * b)), where
+#    b is 0.9 for bold text and 1 otherwise.
+# 2. The text splits at each line break, and each part starts a new line.
+# 3. Within a part, the words are placed in order at each single space. A
+#    word joins the line when the line's length plus one plus its length is
+#    the characters per line or less; otherwise it starts a new line.
+# 4. While the line is longer than the characters per line, it breaks.
+# 5. An empty text or NA is one line.
+# The product is rounded to 8 places before the ceiling, so a whole number
+# such as 2 lines at 10 points (31) is not raised by a binary rounding error.
+#' @keywords internal
+#' @noRd
+.build_row_height <- function(
+  text,
+  width,
+  size,
+  bold = FALSE,
+  min_lines = 1L
+) {
+  h <- .build_house_style()$heights
+  lines <- 1L
+  if (length(text) == 1L && !is.na(text) && nzchar(text)) {
+    b <- if (bold) h$bold else 1
+    cpl <- max(1, floor((width - 1) * 11 / size * b))
+    # The extra line break keeps an empty last part, which strsplit() drops.
+    parts <- strsplit(paste0(text, "\n"), "\n", fixed = TRUE)[[1L]]
+    lines <- 0L
+    for (part in parts) {
+      n <- 1L
+      current <- -1L
+      for (word in strsplit(part, " ", fixed = TRUE)[[1L]]) {
+        len <- nchar(word)
+        if (current < 0L) {
+          current <- len
+        } else if (current + 1L + len <= cpl) {
+          current <- current + 1L + len
+        } else {
+          n <- n + 1L
+          current <- len
+        }
+        while (current > cpl) {
+          n <- n + 1L
+          current <- current - cpl
+        }
+      }
+      lines <- lines + n
+    }
+  }
+  lines <- max(min_lines, lines)
+  ceiling(round(lines * h$line * size + h$pad, 8L))
+}
+
+# The style of one block (spec 3.21.7). `layout` is the record of the
+# block's rows by role. Its `kind` is "crosstab" or "about".
+#
+# A crosstab layout holds: n_cols, label_cols (the number of label columns),
+# widths (one per block column), title and title_text, note and note_text
+# (the base note and the legend), spanner, groups (a list of first, last and
+# label, one per column group, the Total group with label ""), heading,
+# sample_size (the rows, unweighted first) and sample_size_display,
+# response and stripe (the estimate rows and the stripe number of each),
+# variance (the variance row of each estimate row, or none), item_label
+# (the battery rows that hold an item label), interval (TRUE when the
+# variance shares the estimate cell), and withheld and withheld_text.
+#
+# An about layout holds: heading (its one row), body (its rows) and term
+# (TRUE for a body row whose column A is a glossary term).
+#
+# The style is built as one record per cell: an element, a fill, a number
+# format and four borders. The rules go on in the order of the spec tables,
+# so a later rule wins on the side it sets. Each distinct record becomes one
+# complete cell style, set with wb_set_cell_style(). The computed rows and
+# the fixed rows take their heights here; no other row stores one
+# (spec 3.21.6). Returns wb.
+#' @keywords internal
+#' @noRd
+.write_block_style <- function(wb, sheet, layout, style) {
+  rows <- if (identical(layout$kind, "about")) {
+    c(layout$heading, layout$body)
+  } else {
+    c(
+      layout$title,
+      layout$note,
+      layout$spanner,
+      layout$heading,
+      layout$sample_size,
+      layout$response,
+      layout$variance,
+      layout$withheld
+    )
+  }
+  n_cols <- if (identical(layout$kind, "about")) 2L else layout$n_cols
+  first <- min(rows)
+  n_rows <- max(rows) - first + 1L
+  grid <- function() matrix("", nrow = n_rows, ncol = n_cols)
+  cells <- list(
+    element = grid(),
+    fill = grid(),
+    numfmt = grid(),
+    top = grid(),
+    bottom = grid(),
+    left = grid(),
+    right = grid()
+  )
+
+  # Setters on sheet rows and block columns. An element also sets its fill.
+  idx <- function(r) r - first + 1L
+  mark <- function(r, cols, name) {
+    if (length(r) == 0L || length(cols) == 0L) {
+      return(invisible())
+    }
+    cells$element[idx(r), cols] <<- name
+    cells$fill[idx(r), cols] <<- style$elements[[name]]$fill
+  }
+  set <- function(field, r, cols, value) {
+    if (length(r) == 0L || length(cols) == 0L) {
+      return(invisible())
+    }
+    cells[[field]][idx(r), cols] <<- value
+  }
+  border <- function(side, r, cols, rule) {
+    set(side, r, cols, paste(rule$style, rule$colour))
+  }
+  all_cols <- seq_len(n_cols)
+
+  if (identical(layout$kind, "about")) {
+    last <- max(rows)
+    mark(layout$heading, all_cols, "about_heading")
+    mark(layout$body, all_cols, "about_body")
+    mark(layout$body[layout$term], 1L, "about_term")
+    striped <- layout$body[seq_along(layout$body) %% 2L == 0L]
+    set("fill", striped, all_cols, style$stripe)
+    border("top", layout$heading, all_cols, style$rules$box)
+    border("bottom", last, all_cols, style$rules$box)
+    border("left", rows, 1L, style$rules$box)
+    border("right", rows, n_cols, style$rules$box)
+    border("bottom", layout$heading, all_cols, style$rules$heading)
+    return(.apply_block_style(wb, sheet, cells, first, style))
+  }
+
+  label_cols <- seq_len(layout$label_cols)
+  data_cols <- setdiff(all_cols, label_cols)
+  bottom_counts <- identical(layout$sample_size_display, "bottom")
+  table_last <- max(c(
+    layout$response,
+    layout$variance,
+    if (bottom_counts) layout$sample_size
+  ))
+
+  # The elements of spec 3.21.3.
+  mark(layout$title, all_cols, "title")
+  mark(layout$note, all_cols, "note")
+  mark(layout$withheld, all_cols, "withheld")
+  mark(layout$spanner, all_cols, "spanner_empty")
+  for (g in layout$groups) {
+    if (nzchar(g$label)) {
+      mark(layout$spanner, seq.int(g$first, g$last), "spanner")
+    }
+  }
+  mark(layout$heading, label_cols, "heading_label")
+  mark(layout$heading, data_cols, "heading_data")
+  mark(layout$sample_size, label_cols, "sample_size_label")
+  mark(layout$sample_size, data_cols, "sample_size_number")
+  for (k in seq_along(layout$sample_size)) {
+    set("numfmt", layout$sample_size[[k]], data_cols, style$numfmts[[k]])
+  }
+  mark(c(layout$response, layout$variance), label_cols, "label")
+  mark(layout$item_label, 1L, "item_label")
+  mark(layout$response, data_cols, "estimate")
+  mark(layout$variance, data_cols, "variance")
+
+  # The zebra stripe: even stripe numbers, and the variance row of each.
+  even <- layout$stripe %% 2L == 0L
+  set("fill", layout$response[even], all_cols, style$stripe)
+  if (length(layout$variance) > 0L) {
+    set("fill", layout$variance[even], all_cols, style$stripe)
+  }
+
+  # The rules, in the order of spec 3.21.3.
+  border("bottom", layout$heading, all_cols, style$rules$heading)
+  if (identical(layout$sample_size_display, "top")) {
+    border("bottom", max(layout$sample_size), all_cols, style$rules$counts)
+  }
+  boxed <- seq.int(layout$title, table_last)
+  border("top", layout$title, all_cols, style$rules$box)
+  border("bottom", table_last, all_cols, style$rules$box)
+  border("left", boxed, 1L, style$rules$box)
+  border("right", boxed, n_cols, style$rules$box)
+  edged <- seq.int(layout$spanner, table_last)
+  for (g in layout$groups) {
+    border("left", edged, g$first, style$rules$edge)
+  }
+
+  wb <- .apply_block_style(wb, sheet, cells, first, style)
+
+  # The row heights of spec 3.21.6: the computed rows, then the fixed rows.
+  el <- style$elements
+  block_width <- sum(layout$widths)
+  heights <- c(
+    stats::setNames(
+      .build_row_height(
+        layout$title_text,
+        block_width,
+        el$title$size,
+        el$title$bold
+      ),
+      layout$title
+    ),
+    stats::setNames(
+      vapply(
+        c(layout$note_text, layout$withheld_text),
+        function(text) .build_row_height(text, block_width, el$note$size),
+        numeric(1L)
+      ),
+      c(layout$note, layout$withheld)
+    )
+  )
+  labelled <- Filter(function(g) nzchar(g$label), layout$groups)
+  spanner_heights <- vapply(
+    labelled,
+    function(g) {
+      .build_row_height(
+        g$label,
+        sum(layout$widths[seq.int(g$first, g$last)]),
+        el$spanner$size,
+        el$spanner$bold,
+        style$heights$spanner_lines
+      )
+    },
+    numeric(1L)
+  )
+  heights[[as.character(layout$spanner)]] <- max(
+    .build_row_height(
+      "",
+      layout$widths[[1L]],
+      el$spanner$size,
+      el$spanner$bold,
+      style$heights$spanner_lines
+    ),
+    spanner_heights
+  )
+  fixed <- c(layout$heading, if (isTRUE(layout$interval)) layout$response)
+  heights[as.character(fixed)] <- style$heights$fixed
+  openxlsx2::wb_set_row_heights(
+    wb,
+    sheet = sheet,
+    rows = as.integer(names(heights)),
+    heights = unname(heights)
+  )
+}
+
+# Sets one complete cell style on every cell of a block's record grid that
+# carries an element, a fill or a border. `first` is the sheet row of the
+# grid's first row. Cells with the same record share one style.
+#' @keywords internal
+#' @noRd
+.apply_block_style <- function(wb, sheet, cells, first, style) {
+  signature <- do.call(paste, c(lapply(cells, as.vector), sep = "|"))
+  styled <- cells$element != "" |
+    cells$fill != "" |
+    cells$top != "" |
+    cells$bottom != "" |
+    cells$left != "" |
+    cells$right != ""
+  n_rows <- nrow(cells$element)
+  refs <- paste0(
+    openxlsx2::int2col(rep(seq_len(ncol(cells$element)), each = n_rows)),
+    rep(seq_len(n_rows) + first - 1L, times = ncol(cells$element))
+  )
+  styled <- as.vector(styled)
+  for (sig in unique(signature[styled])) {
+    hit <- which(styled & signature == sig)[[1L]]
+    record <- lapply(cells, function(m) as.vector(m)[[hit]])
+    id <- .register_cell_style(wb, record, sig, style)
+    wb <- openxlsx2::wb_set_cell_style(
+      wb,
+      sheet = sheet,
+      dims = paste(refs[styled & signature == sig], collapse = ","),
+      style = id
+    )
+  }
+  wb
+}
+
+# The id of the one cell style for a cell record, registered in the
+# workbook's style manager the first time the record is seen. The style is
+# complete: font, fill, four borders, alignment, wrap, indent and number
+# format (spec 3.21.2). A record with no element takes the base font and
+# general alignment.
+#' @keywords internal
+#' @noRd
+.register_cell_style <- function(wb, record, sig, style) {
+  sm <- wb$styles_mgr
+  key <- paste0("srhs_", sig)
+  if (key %in% sm$xf$name) {
+    return(sm$get_xf_id(key))
+  }
+  el <- if (nzchar(record$element)) {
+    style$elements[[record$element]]
+  } else {
+    style$elements$spanner_empty
+  }
+  color <- function(argb) openxlsx2::wb_color(hex = argb)
+
+  sm$add(
+    openxlsx2::create_font(
+      name = style$font,
+      sz = as.character(el$size),
+      b = if (el$bold) "1" else "",
+      i = if (el$italic) "1" else "",
+      color = color(el$colour),
+      scheme = "",
+      family = ""
+    ),
+    key
+  )
+  font_id <- sm$get_font_id(key)
+
+  fill_id <- "0"
+  if (nzchar(record$fill)) {
+    sm$add(
+      openxlsx2::create_fill(
+        pattern_type = "solid",
+        fg_color = color(record$fill)
+      ),
+      key
+    )
+    fill_id <- sm$get_fill_id(key)
+  }
+
+  border_id <- "0"
+  sides <- c("top", "bottom", "left", "right")
+  border_args <- list()
+  for (side in sides) {
+    if (nzchar(record[[side]])) {
+      parts <- strsplit(record[[side]], " ", fixed = TRUE)[[1L]]
+      border_args[[side]] <- parts[[1L]]
+      border_args[[paste0(side, "_color")]] <- color(parts[[2L]])
+    }
+  }
+  if (length(border_args) > 0L) {
+    sm$add(do.call(openxlsx2::create_border, border_args), key)
+    border_id <- sm$get_border_id(key)
+  }
+
+  numfmt_id <- "0"
+  if (nzchar(record$numfmt)) {
+    numfmt_key <- paste0("srhs_numfmt_", record$numfmt)
+    if (!numfmt_key %in% sm$numfmt$name) {
+      sm$add(
+        openxlsx2::create_numfmt(
+          numFmtId = sm$next_numfmt_id(),
+          formatCode = record$numfmt
+        ),
+        numfmt_key
+      )
+    }
+    numfmt_id <- sm$get_numfmt_id(numfmt_key)
+  }
+
+  sm$add(
+    openxlsx2::create_cell_style(
+      border_id = border_id,
+      fill_id = fill_id,
+      font_id = font_id,
+      num_fmt_id = numfmt_id,
+      horizontal = el$h,
+      vertical = el$v,
+      wrap_text = if (el$wrap) "1" else "",
+      indent = if (el$indent > 0L) as.character(el$indent) else ""
+    ),
+    key
+  )
+  sm$get_xf_id(key)
 }
