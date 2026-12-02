@@ -353,9 +353,11 @@ export_crosstab <- function(
   # sheet is added, so a variable named "About" cannot overwrite the cover
   # sheet (spec 3.14). On the stacked layout every block goes on one
   # "Crosstab" sheet, and the row cursor runs through them.
+  # Every sheet hides its gridlines (spec 3.21.2).
+  style <- .build_house_style()
   sheet_name <- "Crosstab"
   if (layout == "stacked") {
-    wb <- openxlsx2::wb_add_worksheet(wb, sheet_name)
+    wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
   }
   current_row <- 1L
   groups_done <- character(0)
@@ -365,15 +367,23 @@ export_crosstab <- function(
   # under variance = "ci", which holds the widest interval string at that
   # precision under both displays. Each sheet takes its widths once, after
   # its blocks are written: `sheet_cols` is the widest block on the sheet,
-  # `sheet_battery` says whether a battery block is on it, and `last_row` is
-  # the last row written.
-  data_width <- if (identical(variance, "ci")) 15 + 2 * decimals else 12
+  # and `sheet_battery` says whether a battery block is on it.
+  data_width <- if (identical(variance, "ci")) {
+    style$widths$ci_base + style$widths$ci_step * decimals
+  } else {
+    style$widths$data
+  }
 
   # The legend row of every block, or NULL under variance = NULL (spec 3.12).
   legend <- .build_variance_legend(variance, conf_level)
   sheet_cols <- 0L
-  sheet_battery <- FALSE
-  last_row <- 1L
+
+  # A stacked sheet that holds a battery block freezes two label columns,
+  # and its column B takes the battery's width (spec 3.16, spec 3.21.3).
+  # The kept variables are known before the loop, so the widths a block's
+  # row heights read are the widths the sheet gets.
+  stacked_battery <- any(classify_out$type == "battery")
+  sheet_battery <- layout == "stacked" && stacked_battery
 
   for (var in vars_resolved) {
     row_info <- classify_out[classify_out$variable == var, ]
@@ -393,12 +403,15 @@ export_crosstab <- function(
       freq_result$frame$variable %in% block_vars,
     ]
 
+    # A battery block has two label columns, Item and Response.
+    is_battery <- vtype == "battery"
+
     if (layout == "per_question") {
       sheet_name <- .unique_sheet_name(wb, block_vars[[1L]])
-      wb <- openxlsx2::wb_add_worksheet(wb, sheet_name)
+      wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
       current_row <- 1L
       sheet_cols <- 0L
-      sheet_battery <- FALSE
+      sheet_battery <- is_battery
     }
 
     # The column groups of this block, and the counts frame of its
@@ -414,13 +427,8 @@ export_crosstab <- function(
     )
     counts <- .block_counts(col_groups, freq_result$group_counts, full_counts)
 
-    # A battery block has two label columns, Item and Response.
-    is_battery <- vtype == "battery"
-    sheet_battery <- sheet_battery || is_battery
-    sheet_cols <- max(
-      sheet_cols,
-      .count_render_cols(col_groups, if (is_battery) 2L else 1L)
-    )
+    block_cols <- .count_render_cols(col_groups, if (is_battery) 2L else 1L)
+    sheet_cols <- max(sheet_cols, block_cols)
 
     render <- switch(
       vtype,
@@ -442,11 +450,19 @@ export_crosstab <- function(
       variance_display = variance_display,
       legend = legend,
       sample_size_display = sample_size_display,
-      show_ess = show_ess
+      show_ess = show_ess,
+      freeze_cols = if (sheet_battery) 2L else 1L,
+      col_widths = .sheet_col_widths(
+        block_cols,
+        sheet_battery,
+        layout,
+        data_width,
+        style
+      ),
+      style = style
     )
 
     wb <- result$wb
-    last_row <- result$next_row - 1L
     current_row <- result$next_row + 1L
 
     if (layout == "per_question") {
@@ -454,10 +470,10 @@ export_crosstab <- function(
         wb,
         sheet_name,
         sheet_cols,
-        last_row,
         sheet_battery,
         layout,
-        data_width
+        data_width,
+        style
       )
     }
   }
@@ -467,10 +483,10 @@ export_crosstab <- function(
       wb,
       sheet_name,
       sheet_cols,
-      last_row,
       sheet_battery,
       layout,
-      data_width
+      data_width,
+      style
     )
   }
 
@@ -857,12 +873,6 @@ export_crosstab <- function(
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
   }
-  wb <- openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = start_row, cols = 1L),
-    bold = TRUE
-  )
   wb
 }
 
@@ -961,45 +971,51 @@ export_crosstab <- function(
 
 # -- Sheet columns -----------------------------------------------------------------
 
-# The fixed column widths of one question sheet (spec 3.16). export_crosstab()
-# calls it once per sheet, after the sheet's blocks are written. `n_cols` is
-# the widest block on the sheet and `last_row` the last row written.
+# The fixed widths of the first `n_cols` columns of one question sheet
+# (spec 3.16), in characters, from the house style.
 # - Column A, the label column, is 44 characters.
 # - Each data column is `data_width` characters.
 # - On a sheet that holds a battery block, column B is its Response label
 #   column. On the per-question layout it is a label column only, so it is
 #   20. On the stacked layout it is also a data column of every other block,
 #   so it takes the larger of 20 and `data_width`.
-# The widths are never auto-fit, so a label change moves no width.
+# The widths are never auto-fit, so a label change moves no width. The same
+# vector gives each block the widths its row heights read (spec 3.21.6).
+#' @keywords internal
+#' @noRd
+.sheet_col_widths <- function(n_cols, has_battery, layout, data_width, style) {
+  widths <- rep(data_width, n_cols)
+  widths[[1L]] <- style$widths$label
+  if (has_battery && n_cols >= 2L) {
+    battery <- style$widths$battery_response
+    widths[[2L]] <- if (layout == "stacked") {
+      max(battery, data_width)
+    } else {
+      battery
+    }
+  }
+  widths
+}
+
+# Sets the column widths of one question sheet. export_crosstab() calls it
+# once per sheet, after the sheet's blocks are written. `n_cols` is the
+# widest block on the sheet.
 #' @keywords internal
 #' @noRd
 .write_sheet_columns <- function(
   wb,
   sheet,
   n_cols,
-  last_row,
   has_battery,
   layout,
-  data_width
+  data_width,
+  style
 ) {
-  widths <- rep(data_width, n_cols)
-  widths[[1L]] <- 44
-  if (has_battery) {
-    widths[[2L]] <- if (layout == "stacked") max(20, data_width) else 20
-  }
-  wb <- openxlsx2::wb_set_col_widths(
+  openxlsx2::wb_set_col_widths(
     wb,
     sheet = sheet,
     cols = seq_len(n_cols),
-    widths = widths
-  )
-  # The label column wraps on every row written. The style is added to each
-  # cell, so a cell keeps its own font.
-  openxlsx2::wb_add_cell_style(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = seq_len(last_row), cols = 1L),
-    wrap_text = TRUE
+    widths = .sheet_col_widths(n_cols, has_battery, layout, data_width, style)
   )
 }
 
@@ -1012,8 +1028,11 @@ export_crosstab <- function(
 # NULL, and NULL writes no row. `label_cols` is the vector of label-column
 # headings; its length is the number of label columns. The title, the base
 # note and the legend are merged across the label and data columns. Returns
-# list(wb = , next_row = ), where next_row is the first data row. It also
-# sets the heading row's wrap and height, and the sheet's freeze pane.
+# list(wb = , next_row = , layout = ), where next_row is the first data row
+# and layout is the record of the rows it wrote, for .write_block_style()
+# (spec 3.21.7). It also sets the sheet's freeze pane, which freezes the
+# first `freeze_cols` columns: 1, or 2 on a sheet with a battery block
+# (spec 3.21.3).
 #' @keywords internal
 #' @noRd
 .render_block_preamble <- function(
@@ -1027,46 +1046,35 @@ export_crosstab <- function(
   label_cols,
   counts,
   sample_size_display,
-  show_ess
+  show_ess,
+  freeze_cols = 1L
 ) {
   n_cols <- .count_render_cols(col_groups, length(label_cols))
   wb <- .write_question_title(wb, sheet, question_text, start_row, n_cols)
   row <- start_row + 1L
 
-  # The base note and the legend share one row style: italic, merged across
-  # the block (spec 3.16, rows 2 and 3).
-  for (note in list(base_note, legend)) {
-    if (!is.null(note)) {
-      wb <- .write_base_note(wb, sheet, note, row, n_cols)
-      row <- row + 1L
-    }
+  # The base note and the legend share one row shape: merged across the
+  # block (spec 3.16, rows 2 and 3).
+  notes <- Filter(Negate(is.null), list(base_note, legend))
+  note_rows <- row + seq_along(notes) - 1L
+  for (k in seq_along(notes)) {
+    wb <- .write_base_note(wb, sheet, notes[[k]], note_rows[[k]], n_cols)
   }
+  row <- row + length(notes)
 
+  spanner_row <- row
   heading_row <- row + 1L
   wb <- .write_crosstab_headers(
     wb,
     sheet,
-    row,
+    spanner_row,
     heading_row,
     col_groups,
     label_cols
   )
-  # The heading row wraps, and its fixed height of 30 points holds two lines
-  # (spec 3.16). The height is not auto-fit.
-  wb <- openxlsx2::wb_add_cell_style(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = heading_row, cols = seq_len(n_cols)),
-    wrap_text = TRUE
-  )
-  wb <- openxlsx2::wb_set_row_heights(
-    wb,
-    sheet = sheet,
-    rows = heading_row,
-    heights = 30
-  )
   row <- row + 2L
 
+  ss_rows <- integer(0)
   if (sample_size_display == "top") {
     res <- .write_sample_size_rows(
       wb,
@@ -1077,26 +1085,64 @@ export_crosstab <- function(
       show_ess
     )
     wb <- res$wb
+    ss_rows <- seq.int(row, res$next_row - 1L)
     row <- res$next_row
   }
 
   # The freeze pane splits at the first data row, so the title, the headings
-  # and the counts stay in view (spec 3.16). Under "bottom" the counts are
-  # below the data, and no pane is written. A sheet takes one pane, from its
-  # first block: that block starts at row 1 on every sheet, so a later block
-  # on the stacked sheet sets none.
+  # and the counts stay in view (spec 3.16), and right of the label columns
+  # (spec 3.21.3). Under "bottom" the counts are below the data, and no pane
+  # is written. A sheet takes one pane, from its first block: that block
+  # starts at row 1 on every sheet, so a later block on the stacked sheet
+  # sets none.
   if (start_row == 1L && sample_size_display != "bottom") {
-    wb <- openxlsx2::wb_freeze_pane(wb, sheet = sheet, first_active_row = row)
+    wb <- openxlsx2::wb_freeze_pane(
+      wb,
+      sheet = sheet,
+      first_active_row = row,
+      first_active_col = freeze_cols + 1L
+    )
   }
 
-  list(wb = wb, next_row = row)
+  # The column groups by their first and last block column. The Total
+  # group's spanner is empty, so it is not labelled.
+  groups <- list()
+  col <- length(label_cols) + 1L
+  for (cg in col_groups) {
+    width <- length(cg$levels)
+    if (width > 0L) {
+      groups[[length(groups) + 1L]] <- list(
+        first = col,
+        last = col + width - 1L,
+        label = if (is.na(cg$spanner)) "" else cg$spanner
+      )
+    }
+    col <- col + width
+  }
+
+  layout <- list(
+    kind = "crosstab",
+    n_cols = n_cols,
+    label_cols = length(label_cols),
+    title = start_row,
+    title_text = question_text,
+    note = note_rows,
+    note_text = vapply(notes, as.character, character(1L)),
+    spanner = spanner_row,
+    groups = groups,
+    heading = heading_row,
+    sample_size = ss_rows,
+    sample_size_display = sample_size_display
+  )
+  list(wb = wb, next_row = row, layout = layout)
 }
 
 # The closing sequence of one block (spec 3.16): the two sample-size rows when
 # sample_size_display is "bottom", then the withheld lines, one per row in
-# column A. The caller passes character(0) as `withheld_lines` unless
-# withheld_note is "every", and then no line is written. Returns
-# list(wb = , next_row = ).
+# column A, each merged across the block (spec 3.21.3). The caller passes
+# character(0) as `withheld_lines` unless withheld_note is "every", and then
+# no line is written. Returns list(wb = , next_row = , layout = ), where
+# layout holds the rows it wrote, for .write_block_style().
 #' @keywords internal
 #' @noRd
 .render_block_footer <- function(
@@ -1107,9 +1153,11 @@ export_crosstab <- function(
   counts,
   sample_size_display,
   show_ess,
-  withheld_lines
+  withheld_lines,
+  n_cols = length(label_cols) + nrow(counts)
 ) {
   row <- start_row
+  ss_rows <- integer(0)
   if (sample_size_display == "bottom") {
     res <- .write_sample_size_rows(
       wb,
@@ -1120,30 +1168,61 @@ export_crosstab <- function(
       show_ess
     )
     wb <- res$wb
+    ss_rows <- seq.int(row, res$next_row - 1L)
     row <- res$next_row
   }
 
-  for (line in withheld_lines) {
+  withheld_rows <- row + seq_along(withheld_lines) - 1L
+  for (k in seq_along(withheld_lines)) {
     wb <- openxlsx2::wb_add_data(
       wb,
       sheet = sheet,
-      x = line,
-      start_row = row,
+      x = withheld_lines[[k]],
+      start_row = withheld_rows[[k]],
       start_col = 1L
     )
-    row <- row + 1L
+    if (n_cols > 1L) {
+      wb <- openxlsx2::wb_merge_cells(
+        wb,
+        sheet = sheet,
+        dims = openxlsx2::wb_dims(rows = withheld_rows[[k]], cols = 1:n_cols)
+      )
+    }
   }
+  row <- row + length(withheld_lines)
 
-  list(wb = wb, next_row = row)
+  layout <- list(
+    withheld = withheld_rows,
+    withheld_text = as.character(withheld_lines)
+  )
+  if (length(ss_rows) > 0L) {
+    layout$sample_size <- ss_rows
+  }
+  list(wb = wb, next_row = row, layout = layout)
+}
+
+# Joins the layout records of a block's preamble, data rows and footer, and
+# styles the block once (spec 3.21.7). `body` holds the route's own rows:
+# response, stripe, variance, item_label and interval. Returns wb.
+#' @keywords internal
+#' @noRd
+.style_crosstab_block <- function(wb, sheet, pre, body, foot, widths, style) {
+  layout <- utils::modifyList(pre$layout, body)
+  layout <- utils::modifyList(layout, foot$layout)
+  layout$widths <- widths[seq_len(layout$n_cols)]
+  .write_block_style(wb, sheet, layout, style)
 }
 
 # -- Render helpers ---------------------------------------------------------------
 
 # The three routes share one signature. Each writes its preamble, its data
-# rows, then its footer. `variance`, `variance_display` and `legend` come from
-# export_crosstab(): the legend goes to the preamble, and the other two decide
-# the variance string of each cell and where it is written (spec 3.12). `...`
-# carries the two sample-size arguments from export_crosstab() to
+# rows, then its footer, and then styles the block once (spec 3.21.7).
+# `variance`, `variance_display` and `legend` come from export_crosstab():
+# the legend goes to the preamble, and the other two decide the variance
+# string of each cell and where it is written (spec 3.12). `freeze_cols` goes
+# to the preamble. `col_widths` are the widths of the block's columns on its
+# sheet, which the row heights read, and `style` is .build_house_style().
+# `...` carries the two sample-size arguments from export_crosstab() to
 # .render_block_preamble() and .render_block_footer() unread, so the branch on
 # them lives in those two helpers alone (spec 3.16).
 #' @keywords internal
@@ -1161,7 +1240,10 @@ export_crosstab <- function(
   variance = NULL,
   variance_display = "cell",
   legend = NULL,
-  ...
+  ...,
+  freeze_cols = 1L,
+  col_widths = NULL,
+  style = .build_house_style()
 ) {
   label_cols <- "Response"
   pre <- .render_block_preamble(
@@ -1174,7 +1256,8 @@ export_crosstab <- function(
     col_groups,
     label_cols,
     counts,
-    ...
+    ...,
+    freeze_cols = freeze_cols
   )
   wb <- pre$wb
 
@@ -1212,22 +1295,15 @@ export_crosstab <- function(
           current_col,
           .fmt_pct_cell(col_rows, own, decimals),
           .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-          variance_display
+          variance_display,
+          style
         )
         current_col <- current_col + 1L
       }
     }
   }
-  wb <- .style_estimate_rows(
-    wb,
-    sheet,
-    est_rows,
-    1L + seq_len(.count_render_cols(col_groups, 0L)),
-    variance,
-    variance_display
-  )
 
-  .render_block_footer(
+  foot <- .render_block_footer(
     wb,
     sheet,
     data_start + length(values) * step,
@@ -1236,6 +1312,23 @@ export_crosstab <- function(
     withheld_lines = withheld_lines,
     ...
   )
+  # Each response row is its own stripe (spec 3.21.3).
+  body <- .estimate_rows_layout(
+    est_rows,
+    seq_along(est_rows),
+    variance,
+    variance_display
+  )
+  wb <- .style_crosstab_block(
+    foot$wb,
+    sheet,
+    pre,
+    body,
+    foot,
+    col_widths,
+    style
+  )
+  list(wb = wb, next_row = foot$next_row)
 }
 
 #' @keywords internal
@@ -1253,7 +1346,10 @@ export_crosstab <- function(
   variance = NULL,
   variance_display = "cell",
   legend = NULL,
-  ...
+  ...,
+  freeze_cols = 1L,
+  col_widths = NULL,
+  style = .build_house_style()
 ) {
   label_cols <- "Item"
   sata_vars <- unique(frame$variable)
@@ -1267,7 +1363,8 @@ export_crosstab <- function(
     col_groups,
     label_cols,
     counts,
-    ...
+    ...,
+    freeze_cols = freeze_cols
   )
   wb <- pre$wb
 
@@ -1305,22 +1402,15 @@ export_crosstab <- function(
           current_col,
           .fmt_pct_cell(col_rows, own, decimals),
           .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-          variance_display
+          variance_display,
+          style
         )
         current_col <- current_col + 1L
       }
     }
   }
-  wb <- .style_estimate_rows(
-    wb,
-    sheet,
-    est_rows,
-    1L + seq_len(.count_render_cols(col_groups, 0L)),
-    variance,
-    variance_display
-  )
 
-  .render_block_footer(
+  foot <- .render_block_footer(
     wb,
     sheet,
     data_start + length(sata_vars) * step,
@@ -1329,6 +1419,23 @@ export_crosstab <- function(
     withheld_lines = withheld_lines,
     ...
   )
+  # Each item row is its own stripe (spec 3.21.3).
+  body <- .estimate_rows_layout(
+    est_rows,
+    seq_along(est_rows),
+    variance,
+    variance_display
+  )
+  wb <- .style_crosstab_block(
+    foot$wb,
+    sheet,
+    pre,
+    body,
+    foot,
+    col_widths,
+    style
+  )
+  list(wb = wb, next_row = foot$next_row)
 }
 
 #' @keywords internal
@@ -1346,7 +1453,10 @@ export_crosstab <- function(
   variance = NULL,
   variance_display = "cell",
   legend = NULL,
-  ...
+  ...,
+  freeze_cols = 2L,
+  col_widths = NULL,
+  style = .build_house_style()
 ) {
   # Item and Response label columns, so the data columns start at column 3.
   label_cols <- c("Item", "Response")
@@ -1361,16 +1471,22 @@ export_crosstab <- function(
     col_groups,
     label_cols,
     counts,
-    ...
+    ...,
+    freeze_cols = freeze_cols
   )
   wb <- pre$wb
 
   # Data rows: one row per battery sub-item x scale value, each followed by
-  # its variance row under variance_display = "row".
+  # its variance row under variance_display = "row". A battery block stripes
+  # by item, so every row of one item takes that item's stripe number
+  # (spec 3.21.3).
   step <- .rows_per_estimate(variance, variance_display)
   est_rows <- integer(0)
+  stripes <- integer(0)
+  item_rows <- integer(0)
   current_row <- pre$next_row
-  for (var in bat_vars) {
+  for (k in seq_along(bat_vars)) {
+    var <- bat_vars[[k]]
     var_frame <- frame[frame$variable == var, ]
     item_label <- var_frame$var_label[[1L]]
 
@@ -1386,6 +1502,7 @@ export_crosstab <- function(
       start_row = current_row,
       start_col = 1L
     )
+    item_rows <- c(item_rows, current_row)
 
     for (val in values) {
       wb <- openxlsx2::wb_add_data(
@@ -1408,39 +1525,20 @@ export_crosstab <- function(
             current_col,
             .fmt_pct_cell(col_rows, own, decimals),
             .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-            variance_display
+            variance_display,
+            style
           )
           current_col <- current_col + 1L
         }
       }
 
       est_rows <- c(est_rows, current_row)
+      stripes <- c(stripes, k)
       current_row <- current_row + step
     }
   }
-  wb <- .style_estimate_rows(
-    wb,
-    sheet,
-    est_rows,
-    2L + seq_len(.count_render_cols(col_groups, 0L)),
-    variance,
-    variance_display
-  )
 
-  # The Response label cells wrap. The wrap is set on these cells and not on
-  # column B, because on the stacked sheet column B is a data column of every
-  # other block (spec 3.16).
-  wb <- openxlsx2::wb_add_cell_style(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(
-      rows = seq.int(pre$next_row, current_row - 1L),
-      cols = 2L
-    ),
-    wrap_text = TRUE
-  )
-
-  .render_block_footer(
+  foot <- .render_block_footer(
     wb,
     sheet,
     current_row,
@@ -1448,6 +1546,39 @@ export_crosstab <- function(
     counts,
     withheld_lines = withheld_lines,
     ...
+  )
+  body <- .estimate_rows_layout(est_rows, stripes, variance, variance_display)
+  body$item_label <- item_rows
+  wb <- .style_crosstab_block(
+    foot$wb,
+    sheet,
+    pre,
+    body,
+    foot,
+    col_widths,
+    style
+  )
+  list(wb = wb, next_row = foot$next_row)
+}
+
+# The data-row part of a block's layout record (spec 3.21.7): the estimate
+# rows and the stripe number of each, the variance row under each estimate
+# row under variance_display = "row", and whether the interval shares the
+# estimate cell, which fixes the estimate rows at 30 points (spec 3.21.6).
+#' @keywords internal
+#' @noRd
+.estimate_rows_layout <- function(rows, stripes, variance, variance_display) {
+  has_variance <- !is.null(variance)
+  list(
+    response = rows,
+    stripe = stripes,
+    variance = if (has_variance && variance_display == "row") {
+      rows + 1L
+    } else {
+      integer(0)
+    },
+    item_label = integer(0),
+    interval = has_variance && variance_display == "cell"
   )
 }
 
@@ -1492,12 +1623,12 @@ export_crosstab <- function(
 # - An empty `variance_text` writes the estimate alone, as plain text. That
 #   is every cell under variance = NULL, a `-` cell, and a 0% cell with no row
 #   of its own. Under "row" its variance-row cell stays blank.
-# - Under "cell" the cell holds rich text in two runs: the estimate, then a
-#   line break and the variance string at 9 points in #595959. The estimate
-#   run takes the cell's own font. The house style of spec 3.21.7 later
-#   moves the colour into .build_house_style().
+# - Under "cell" the cell holds rich text in two runs (spec 3.21.3): the
+#   estimate in the estimate font, then a line break and the variance string
+#   in the interval font. Both fonts come from `style`, .build_house_style().
 # - Under "row" the estimate goes in `row` and the variance string in the
 #   same column of the row below.
+# The cell style, the wrap and the row height are set by .write_block_style().
 #' @keywords internal
 #' @noRd
 .write_estimate_cell <- function(
@@ -1507,7 +1638,8 @@ export_crosstab <- function(
   col,
   estimate,
   variance_text,
-  variance_display
+  variance_display,
+  style = .build_house_style()
 ) {
   if (!nzchar(variance_text)) {
     return(openxlsx2::wb_add_data(
@@ -1534,12 +1666,16 @@ export_crosstab <- function(
       start_col = col
     ))
   }
-  rich <- openxlsx2::fmt_txt(estimate) +
+  run <- function(text, el) {
     openxlsx2::fmt_txt(
-      paste0("\n", variance_text),
-      size = 9,
-      color = openxlsx2::wb_color(hex = "FF595959")
+      text,
+      font = style$font,
+      size = el$size,
+      color = openxlsx2::wb_color(hex = el$colour)
     )
+  }
+  rich <- run(estimate, style$elements$estimate) +
+    run(paste0("\n", variance_text), style$elements$interval)
   openxlsx2::wb_add_data(
     wb,
     sheet = sheet,
@@ -1547,39 +1683,6 @@ export_crosstab <- function(
     start_row = row,
     start_col = col
   )
-}
-
-# The room a second line needs (spec 3.16). When `variance` is set and
-# variance_display is "cell", every data cell of an estimate row wraps, so
-# Excel shows the two lines, and every estimate row is fixed at 30 points,
-# which holds an 11-point line and a 9-point line. The height is not
-# auto-fit. In every other case nothing is set. `rows` are the estimate rows
-# of the block and `cols` its data columns.
-#' @keywords internal
-#' @noRd
-.style_estimate_rows <- function(
-  wb,
-  sheet,
-  rows,
-  cols,
-  variance,
-  variance_display
-) {
-  if (
-    is.null(variance) ||
-      variance_display != "cell" ||
-      length(rows) == 0L ||
-      length(cols) == 0L
-  ) {
-    return(wb)
-  }
-  wb <- openxlsx2::wb_add_cell_style(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = rows, cols = cols),
-    wrap_text = TRUE
-  )
-  openxlsx2::wb_set_row_heights(wb, sheet = sheet, rows = rows, heights = 30)
 }
 
 # The legend row of every block (spec 3.12), or NULL under variance = NULL.
