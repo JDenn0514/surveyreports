@@ -11,7 +11,7 @@
 | Nesting | Flat — no `describe()` blocks |
 | Coverage target | 98%+ line coverage; PRs blocked below 95% |
 | Test categories | Happy path + error paths + edge cases |
-| All design types | Every design-taking function tested with every `survey_base` subclass — see **Cross-design testing** for the list |
+| All design types | Every design-taking function tested with every `survey_base` subclass. Numbers, counts, withholding, two-phase and missing data run on all four; layout, style and text run on taylor, backed by one table-shape test — see **Cross-design testing** |
 | Private function testing | Default indirect; direct only when gap can't be closed via public API |
 | Error and warning testing | Dual: the class assertion + a snapshot of the message, for every user-facing error and warning |
 | Result structure | Assert the written sheet's cells, or the result tibble's columns and types, in every test block |
@@ -31,7 +31,7 @@
 | Source file | Test file |
 |-------------|-----------|
 | `R/export-topline.R` | `tests/testthat/test-export-topline.R` |
-| `R/export-crosstab.R` | `tests/testthat/test-export-crosstab.R` |
+| `R/export-crosstab.R` | `tests/testthat/test-export-crosstab-*.R`, one file per group of sections (see the template below) |
 | `R/pool-pvals.R` | `tests/testthat/test-pool-pvals.R` |
 | `R/export-utils.R` | (covered inline by the two export test files) |
 | `R/data.R` | `tests/testthat/test-package.R` |
@@ -101,9 +101,36 @@ repeating it, so adding a subclass is an edit to this one table:
 `survey_collection` is not in the table. It holds several designs for wave
 comparison and does NOT inherit `survey_base`.
 
-Every function that accepts a `design` must be tested with every subclass in
-the table, via `make_all_designs()`. Loop over the names so a failure says
-which design broke:
+Every function that accepts a `design` is tested with every subclass in the
+table, via `make_all_designs()`. Which blocks loop over all four designs
+depends on what the block checks:
+
+| The block checks | Designs |
+|------------------|---------|
+| Numbers: percentages, variance strings, anything compared with `surveycore::get_*()` | All four |
+| Counts: unweighted n, effective n | All four |
+| Withholding under `min_eff_n`, and the withheld notices | All four |
+| Two-phase rows: the phase-2 subset | All four |
+| Missing-data handling: `na.rm`, the missing row, the all-NA drop | All four |
+| The happy path: a non-empty file with the expected sheet | All four |
+| Layout, style, row heights, column widths, label text | Taylor only |
+
+A layout, style or text block runs on taylor only because the design type
+cannot change what it checks. Write `designs <- make_all_designs(seed =
+42)["taylor"]`, keep the loop, and put one comment line above it that says
+why.
+
+The table-shape test makes that safe. Each export function has one block
+that writes the same call on all four designs and checks that each design's
+table has the same rows and the same columns as taylor's. Where two-phase
+differs on purpose, the block records the difference. If a design ever
+writes a different table, that block fails, and the taylor-only blocks need
+a second look.
+
+When a block mixes both kinds of check, or when you are not sure, run it on
+all four designs.
+
+Loop over the names so a failure says which design broke:
 
 ```r
 test_that("export_topline() writes a non-empty file for all design types", {
@@ -121,7 +148,8 @@ test_that("export_topline() writes a non-empty file for all design types", {
 })
 ```
 
-Never write a test that covers only one design type.
+Never run a number, count, withholding, two-phase or missing-data check on
+one design type only.
 
 `export_topline()` also accepts a `survey_collection` for wave comparison. That
 is a separate case, not one of the subclasses in the table — give it its own
@@ -428,3 +456,42 @@ Do not place `skip_if_not_installed()` at the top of a file.
 
 Number the sections in the file with comment banners and keep them in order.
 `pool_pvals()` has no design, so it has no cross-design section.
+
+### The split crosstab files
+
+The crosstab tests are split by section so that parallel testthat
+(`Config/testthat/parallel: true` in DESCRIPTION) can run them at the same
+time. Each file keeps its section banners in order:
+
+| File | Sections |
+|------|----------|
+| `test-export-crosstab-core.R` | 1–22 |
+| `test-export-crosstab-cover.R` | 23–24 |
+| `test-export-crosstab-guards.R` | 25 |
+| `test-export-crosstab-withhold.R` | 26 |
+| `test-export-crosstab-headings.R` | 27 |
+| `test-export-crosstab-notices.R` | 28, first part |
+| `test-export-crosstab-notices-lines.R` | 28, continued |
+| `test-export-crosstab-labels.R` | 29–30 |
+| `test-export-crosstab-counts.R` | 31–33 |
+| `test-export-crosstab-variance.R` | 34, the variance strings |
+| `test-export-crosstab-variance-row.R` | 34, continued: the variance row and the legend |
+| `test-export-crosstab-variance-width.R` | 34, continued: widths, wraps and heights |
+| `test-export-crosstab-total.R` | 35 |
+| `test-export-crosstab-style.R` | 36 |
+
+A section that runs long continues in a second file. That file repeats the
+section banner and adds a `# Continued from ...` line.
+
+Their shared fixtures and readers live in `helper-xtab.R`. A new section goes
+in a new file, or in the file of its neighbours when that file stays under
+about two minutes. List a slow new file in `Config/testthat/start-first`.
+
+Keep the suite fast:
+
+- Write a workbook through a helper in `helper-xtab.R` that wraps the call in
+  `xt_shared()`. A call with the same inputs then writes once per test
+  process.
+- Run layout, style and text checks on taylor alone (see **Cross-design
+  testing**).
+- `make_all_designs()` builds the designs once per process. Call it freely.
