@@ -31,6 +31,13 @@ Suggests:
     withr (>= 2.5.0)
 VignetteBuilder: knitr
 Config/testthat/edition: 3
+Config/testthat/parallel: true
+Config/testthat/start-first: export-topline, export-crosstab-core,
+    export-crosstab-style, export-crosstab-counts, export-crosstab-headings,
+    export-crosstab-total, export-crosstab-variance-row,
+    export-crosstab-notices-lines, export-crosstab-notices,
+    export-crosstab-withhold, export-crosstab-labels,
+    export-crosstab-variance
 URL: https://github.com/JDenn0514/surveyreports,
     https://jdenn0514.github.io/surveyreports/
 BugReports: https://github.com/JDenn0514/surveyreports/issues

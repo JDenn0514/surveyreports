@@ -148,12 +148,27 @@ changed_r_files() {
   done
 }
 
+# DESCRIPTION turns on parallel testthat. testthat starts 2 test processes
+# unless TESTTHAT_CPUS says otherwise. This uses one process per logical
+# core, at most 12: on an 8-core machine with 16 logical cores, 12 ran the
+# suite in 4.5 minutes. A TESTTHAT_CPUS that is already set wins.
+test_cpus() {
+  local n
+  if [ -n "${TESTTHAT_CPUS:-}" ]; then
+    echo "$TESTTHAT_CPUS"
+    return
+  fi
+  n=$(nproc 2>/dev/null || echo 2)
+  [ "$n" -gt 12 ] && n=12
+  echo "$n"
+}
+
 gate_test_covr() {
   local name="tests + covr"
   local log="$LOGDIR/gate-2-test-covr.log"
   local changed
   changed=$(changed_r_files)
-  NOT_CRAN=true CHANGED_R_FILES="$changed" \
+  NOT_CRAN=true CHANGED_R_FILES="$changed" TESTTHAT_CPUS="$(test_cpus)" \
     Rscript .claude/scripts/covr-report.R > "$log" 2>&1
   local covr_ver
   covr_ver=$(grep -oE '^COVR_VERSION=[0-9.]+' "$log" | tail -1 | cut -d= -f2)
