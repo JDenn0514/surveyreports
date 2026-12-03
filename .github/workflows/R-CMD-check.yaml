@@ -4,13 +4,20 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+    # Skip PRs that change only notes and docs. A PR that edits a workflow
+    # still runs, because its own run is the only check of the YAML.
+    paths-ignore:
+      - 'changelog/**'
+      - 'plans/**'
+      - '.claude/**'
+      - '**.md'
 
 name: R-CMD-check.yaml
 
 permissions: read-all
 
 # A new push to a PR cancels the older run on that PR. This keeps old runs
-# from holding macOS runners. Pushes to main and develop always finish.
+# from holding runners. Pushes to main and develop always finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,11 +37,20 @@ jobs:
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
-        # GitHub has few hosted macOS arm64 runners. A job that waits 15
-        # minutes for one is cancelled. macOS runs on pushes to main and
-        # develop only, not on each PR push.
+        # Each job runs once per change:
+        # - PR: Windows and the 3 Ubuntu jobs. GitHub has few hosted macOS
+        #   arm64 runners, and a job that waits 15 minutes for one is
+        #   cancelled.
+        # - Push to develop: macOS only. The PR run already passed the
+        #   other 4 jobs on the same code.
+        # - Push to main (release): all 5 jobs.
+        # An entry that resolves to {"os":"none"} matches no job.
         exclude:
           - config: ${{ github.event_name == 'pull_request' && fromJSON('{"os":"macos-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
+          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"windows-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
+          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"devel","http-user-agent":"release"}') || fromJSON('{"os":"none"}') }}
+          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
+          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"oldrel-1"}') || fromJSON('{"os":"none"}') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
