@@ -252,14 +252,26 @@ else
     # --no-tests: gate 2 already ran the full test suite, and CI runs the
     # check with tests on five operating system and R version pairs. The
     # check still runs the examples, which replaces the old gate 3.
-    R CMD check --as-cran --no-manual --no-tests "$TARBALL" > "$log" 2>&1
+    # _R_CHECK_CRAN_INCOMING_REMOTE_=false skips the parts of the CRAN
+    # incoming step that download from CRAN. On 2026-12-02 that download
+    # timed out (archive.rds, 60 s), R printed "Execution halted", and the
+    # check wrote no Status line. CI runs the check without this variable,
+    # so the remote checks still run once per PR.
+    _R_CHECK_CRAN_INCOMING_REMOTE_=false \
+      R CMD check --as-cran --no-manual --no-tests "$TARBALL" > "$log" 2>&1
     CHECKDIR=$(ls -dt ./*.Rcheck 2>/dev/null | head -1)
     [ -n "$CHECKDIR" ] && cp "$CHECKDIR/00check.log" "$LOGDIR/gate-5-00check.log" 2>/dev/null
     status_line=$(grep -E '^Status:' "$log" | tail -1)
-    if printf '%s' "$status_line" | grep -qE 'ERROR|WARNING'; then
+    # A check that halts, or that writes no Status line, did not finish.
+    # It is a FAIL, never a PASS: the steps after the halt did not run.
+    if grep -q 'Execution halted' "$log"; then
+      fail_gate "R CMD check --as-cran" "$log" "check halted (Execution halted) before it finished"
+    elif [ -z "$status_line" ]; then
+      fail_gate "R CMD check --as-cran" "$log" "no Status line — the check did not finish"
+    elif printf '%s' "$status_line" | grep -qE 'ERROR|WARNING'; then
       fail_gate "R CMD check --as-cran" "$LOGDIR/gate-5-00check.log" "$status_line"
     else
-      pass_gate "R CMD check --as-cran" "${status_line:-Status line missing — verify log} (NOTEs need review per pre-approved list)"
+      pass_gate "R CMD check --as-cran" "$status_line (NOTEs need review per pre-approved list)"
     fi
     [ -n "$CHECKDIR" ] && rm -rf "$CHECKDIR"
     rm -f "$TARBALL"
