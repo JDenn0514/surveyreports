@@ -2,7 +2,9 @@
 # Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
 on:
   push:
-    branches: [main, develop]
+    # Not develop: each PR into develop already ran the check on the same
+    # code. test-coverage.yaml still runs on develop for Codecov.
+    branches: [main]
   pull_request:
     # Skip PRs that change only notes and docs. A PR that edits a workflow
     # still runs, because its own run is the only check of the YAML.
@@ -17,7 +19,7 @@ name: R-CMD-check.yaml
 permissions: read-all
 
 # A new push to a PR cancels the older run on that PR. This keeps old runs
-# from holding runners. Pushes to main and develop always finish.
+# from holding runners. Pushes to main always finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,20 +39,15 @@ jobs:
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
-        # Each job runs once per change:
-        # - PR: Windows and the 3 Ubuntu jobs. GitHub has few hosted macOS
-        #   arm64 runners, and a job that waits 15 minutes for one is
-        #   cancelled.
-        # - Push to develop: macOS only. The PR run already passed the
-        #   other 4 jobs on the same code.
-        # - Push to main (release): all 5 jobs.
+        # - PR into develop: Windows and the 3 Ubuntu jobs. GitHub has few
+        #   hosted macOS arm64 runners, and a job that waits 15 minutes for
+        #   one is cancelled.
+        # - Release PR into main: all 5 jobs. macOS must pass before a
+        #   release.
+        # - Push to main: all 5 jobs, on the commit that gets the tag.
         # An entry that resolves to {"os":"none"} matches no job.
         exclude:
-          - config: ${{ github.event_name == 'pull_request' && fromJSON('{"os":"macos-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
-          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"windows-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
-          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"devel","http-user-agent":"release"}') || fromJSON('{"os":"none"}') }}
-          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
-          - config: ${{ github.ref == 'refs/heads/develop' && fromJSON('{"os":"ubuntu-latest","r":"oldrel-1"}') || fromJSON('{"os":"none"}') }}
+          - config: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && fromJSON('{"os":"macos-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
