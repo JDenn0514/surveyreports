@@ -52,7 +52,7 @@
 - `tests/testthat/_snaps/export-crosstab-*.md` — the crosstab snapshots, split to match the test files.
 - `tests/testthat/helper-xtab.R` — new; the crosstab fixtures and readers, and `xt_shared()`.
 - `tests/testthat/helper-test-data.R` — `make_all_designs()` keeps the designs of each seed.
-- `tests/testthat/setup-zip.R` — new; makes openxlsx2 zip in the R process during the tests.
+- `tests/testthat/setup-zip.R` — new; makes openxlsx2 zip in the R process during the tests, when the zip package is installed. `zip` is added to `Suggests`.
 - `.claude/scripts/run-gates.sh` — sets `TESTTHAT_CPUS` for the tests and coverage gate.
 - `.github/workflows/R-CMD-check.yaml`, `.github/workflows/test-coverage.yaml` — set `TESTTHAT_CPUS: 4`.
 - `.claude/rules/testing.md` — the cross-design rule, the table-shape test and the split crosstab files.
