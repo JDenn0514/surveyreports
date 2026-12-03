@@ -2,30 +2,54 @@
 #'
 #' Produces a publication-quality crosstab frequency table for one or more
 #' survey variables cross-tabulated against one or more banner variables,
-#' written to a styled `.xlsx` workbook. Variables are auto-classified
-#' (single-choice, SATA, or battery) via
-#' [surveycore::classify_question_type()] and rendered according to
-#' `layout`.
+#' written to a styled `.xlsx` workbook.
+#' [surveycore::classify_question_type()] reads the resolved `vars` and
+#' returns the question type (single-choice, SATA, or battery) that selects
+#' the render route; no argument selects it. `layout` chooses the sheet
+#' arrangement: one sheet per question group, or one `"Crosstab"` sheet.
 #'
 #' @param design A survey design object created by
-#'   [surveycore::as_survey()], [surveycore::as_survey_replicate()], or
-#'   [surveycore::as_survey_twophase()]. A
+#'   [surveycore::as_survey()], [surveycore::as_survey_replicate()],
+#'   [surveycore::as_survey_twophase()], or
+#'   [surveycore::as_survey_nonprob()]. A
 #'   [surveycore::survey_collection] is **not** accepted; use
 #'   [export_topline()] for wave-comparison (trend) output.
 #' @param vars <[`tidy-select`][tidyselect::language]> Variable(s) to
 #'   tabulate. Use bare column names (`q1`), `c(q1, q2)`, or tidyselect
-#'   helpers such as `starts_with("q")`.
+#'   helpers such as `starts_with("q")`. A column that the design itself
+#'   names (a weight, a cluster id, a stratum, an FPC, or a replicate
+#'   weight) is an error. A column whose `role` metadata is `"weight"`,
+#'   `"identifier"`, `"paradata"`, or `"free_text"` is dropped with one
+#'   warning that lists every dropped column. A column with no non-missing
+#'   value is dropped with a warning. When every selected column is dropped,
+#'   the function stops with an error.
 #' @param banner <[`tidy-select`][tidyselect::language]> Banner (column)
-#'   variable(s). Each unique level of each banner variable becomes a
-#'   column in the crosstab table. Use bare column names or tidyselect
-#'   helpers.
+#'   variable(s). Each level of each banner variable becomes a column in the
+#'   crosstab table, headed by its value label. Use bare column names or
+#'   tidyselect helpers.
+#'
+#'   The role rule of `vars` applies here too: a column with a
+#'   non-substantive `role` is dropped with a warning, and when every banner
+#'   column is dropped, the function stops with its own error. A design
+#'   column in `banner` is an error. Two label problems in a surviving banner
+#'   column stop the function before any estimate runs:
+#'   - one value label is mapped to two or more codes;
+#'   - two or more observed codes carry no value label. Under
+#'     `na.rm = FALSE`, missing values in the column count as one more
+#'     unlabelled code.
+#'
+#'   An element of `interactions` that names a dropped banner column is an
+#'   error.
 #' @param file_name Path to the output `.xlsx` file. Must end in `.xlsx`.
-#' @param layout One of `"per_question"` (default) or `"stacked"`.
-#'   Controls whether each question gets its own worksheet or all questions
-#'   are stacked on a single sheet.
+#' @param layout One of `"per_question"` (default) or `"stacked"`. The sheet
+#'   arrangement. `"per_question"` writes each question, or each SATA or
+#'   battery group, on its own sheet, named for its first variable.
+#'   `"stacked"` writes every block on one sheet named `"Crosstab"`, with one
+#'   blank row between blocks. It does not change the render route.
 #' @param interactions Optional list of character vectors. Each element
 #'   names two or more variables from `banner` whose levels will be crossed
-#'   (interacted) to form additional crosstab columns. Default `NULL`.
+#'   (interacted) to form additional crosstab columns. A crossed cell is a
+#'   subgroup, so `min_eff_n` applies to it. Default `NULL`.
 #' @param min_eff_n Numeric scalar, at or above `0`. `100` is the default.
 #'   A subgroup whose effective sample size is below `min_eff_n` is not
 #'   shown: its column is left out of every table. A subgroup is a banner
@@ -91,9 +115,93 @@
 #'   `c(q5 = "Base: adults who donated (n=425)")`). When a rendered table's
 #'   first variable has an entry, its text is written as an italic row
 #'   directly under the question title. For sata/battery groups the lookup
-#'   key is the group's first member. Default `NULL` (no base rows).
+#'   key is the group's first member. Default `NULL`.
 #'
-#' @returns `invisible(file_name)` -- the path supplied in `file_name`.
+#'   A variable with no entry falls back to its `universe` metadata, written
+#'   as given, with no `Base:` prefix. A SATA or battery block takes the
+#'   universe only when every member in the block carries the same text. A
+#'   caller entry always wins over the universe, and the unanimity rule does
+#'   not apply to it. With no entry and no universe, the block has no
+#'   base-note row.
+#'
+#' @details
+#' `export_crosstab()` runs two stages before it writes any block:
+#'
+#' - **The role guard** drops the columns of `vars` and `banner` whose `role`
+#'   metadata marks them as not substantive.
+#' - **The withholding step** computes the effective sample size of every
+#'   banner level and every crossed cell of `interactions`. A subgroup below
+#'   `min_eff_n` is withheld: it gets no column in any table, and one console
+#'   warning lists every withheld subgroup. `withheld_note` sets where the
+#'   workbook lists them.
+#'
+#' [surveycore::classify_question_type()] then reads the resolved `vars` and
+#' returns the value that selects the render route. There are three routes:
+#'
+#' - **Single-response.** One block per variable, with one row per response
+#'   value. The label column is `Response`.
+#' - **SATA (select-all-that-apply).** One block per group, with one row per
+#'   item, showing the percentage who chose it. The label column is `Item`.
+#' - **Battery.** One block per group, with the rows of each item under the
+#'   item's label. The block has two label columns, `Item` and `Response`, so
+#'   it is one column wider than the others.
+#'
+#' A SATA or battery group renders once for the whole group, however many of
+#' its members `vars` names. All three routes share the rows above and below
+#' the data rows. See the Workbook Layout section.
+#'
+#' @section Workbook Layout:
+#' **Sheets.** Sheet 1 is `"About"`. It holds up to three blocks:
+#'
+#' - **Survey metadata.** The dataset metadata set on the design, and a
+#'   `Restricted to` row on a domain-restricted design.
+#' - **Subgroups not shown.** The `min_eff_n` in force and one line per
+#'   withheld subgroup, or `None`. Present when `withheld_note = "once"` and
+#'   `min_eff_n > 0`.
+#' - **What these numbers mean.** A glossary of the terms the workbook uses.
+#'
+#' The question sheets follow. `layout = "per_question"` writes one sheet per
+#' block. `layout = "stacked"` writes every block on one `"Crosstab"` sheet.
+#'
+#' **Columns.** The label column or columns come first. Then the Total
+#' column, when `show_total` is `TRUE`. Its heading is `total_label` and its
+#' spanner cell is empty. Then one column group per banner variable, then one
+#' per element of `interactions`. A spanner cell holds the banner variable's
+#' label, and each heading below it names one level. A group whose every
+#' level is withheld has no columns. The Total column stays when the full
+#' sample is below `min_eff_n`.
+#'
+#' **Rows.** Each block writes these rows, in order:
+#'
+#' 1. The question text, or the group preface.
+#' 2. The base note. Present when a note resolves.
+#' 3. The variance legend. Present when `variance` is not `NULL`.
+#' 4. The spanner row.
+#' 5. The heading row.
+#' 6. `Unweighted sample size` and `Effective sample size`, when
+#'    `sample_size_display = "top"`. `show_ess = FALSE` leaves out the
+#'    second.
+#' 7. One row per response value, or per SATA item. Under
+#'    `variance_display = "row"`, a variance row follows each one.
+#' 8. The two sample-size rows, when `sample_size_display = "bottom"`.
+#' 9. The withheld lines, when `withheld_note = "every"` and a subgroup is
+#'    withheld.
+#'
+#' The block has no `100%` row and no per-response `N` column.
+#'
+#' @returns `invisible(file_name)`, the path supplied in `file_name`. The
+#'   function is called for its side effect: it writes an `.xlsx` file.
+#'   - The first sheet is `"About"`, with three blocks: the survey
+#'     metadata, the subgroups not shown, and the glossary.
+#'   - The question sheets follow, as `layout` arranges them.
+#'   - Each percentage cell is a string, such as `"41.2%"`. It reads `-`
+#'     when the cell has no estimate, `0%` for a true zero, and `<0.1%` or
+#'     `>99.9%` (at `decimals = 1`) for a value that would round to 0 or 100.
+#'   - Each table carries two italic sample-size rows, `Unweighted sample
+#'     size` and `Effective sample size`, placed by `sample_size_display`.
+#'   - The Total column takes the `total_label` heading and has an empty
+#'     spanner cell.
+#'   - No table has a per-response `N` column or a `100%` row.
 #'
 #' @examples
 #' \dontrun{
@@ -108,7 +216,9 @@
 #'
 #' @family frequency functions
 #' @seealso [export_topline()] for topline (no banner) output,
-#'   [surveycore::get_freqs()] for the underlying frequency function.
+#'   [surveycore::get_freqs()] for the underlying frequency function,
+#'   [surveycore::classify_question_type()] for the classifier that selects
+#'   the render route.
 #' @export
 export_crosstab <- function(
   design,

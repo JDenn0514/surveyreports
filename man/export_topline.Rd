@@ -18,14 +18,24 @@ export_topline(
 }
 \arguments{
 \item{design}{A survey design object created by
-\code{\link[surveycore:as_survey]{surveycore::as_survey()}}, \code{\link[surveycore:as_survey_replicate]{surveycore::as_survey_replicate()}}, or
-\code{\link[surveycore:as_survey_twophase]{surveycore::as_survey_twophase()}}. A \link[surveycore:survey_collection]{surveycore::survey_collection}
+\code{\link[surveycore:as_survey]{surveycore::as_survey()}}, \code{\link[surveycore:as_survey_replicate]{surveycore::as_survey_replicate()}},
+\code{\link[surveycore:as_survey_twophase]{surveycore::as_survey_twophase()}}, or
+\code{\link[surveycore:as_survey_nonprob]{surveycore::as_survey_nonprob()}}. A \link[surveycore:survey_collection]{surveycore::survey_collection}
 is also accepted; the output will include a pooled "Total" column and
 one column per wave.}
 
 \item{vars}{<\code{\link[tidyselect:language]{tidy-select}}> Variable(s) to
 tabulate. Use bare column names (\code{q1}), \code{c(q1, q2)}, or tidyselect
-helpers such as \code{starts_with("q")}.}
+helpers such as \code{starts_with("q")}. The question structure of the
+selected columns decides the shape of each block: single-response,
+select-all-that-apply, or battery. See Details for the three routes.
+A column that the design itself names (a weight, a cluster id, a
+stratum, an FPC, or a replicate weight) is an error. A column whose
+\code{role} metadata is \code{"weight"}, \code{"identifier"}, \code{"paradata"}, or
+\code{"free_text"} is dropped with one warning that lists every dropped
+column. A column with no non-missing value is dropped with a warning.
+When every selected column is dropped, the function stops with an
+error.}
 
 \item{file_name}{Path to the output \code{.xlsx} file. Must end in \code{.xlsx}.}
 
@@ -53,10 +63,30 @@ to base descriptions (e.g.
 first variable has an entry, its text is written as an italic row
 directly under the question title. For sata/battery groups the lookup
 key is the group's first member; battery sub-items are keyed by their
-own variable names. Default \code{NULL} (no base rows).}
+own variable names. Default \code{NULL}.
+
+A variable with no entry falls back to its \code{universe} metadata, written
+as given, with no \verb{Base:} prefix. A select-all or battery block takes the
+universe only when every member in the block carries the same text. A
+collection takes it only when every wave carries the same text. A caller
+entry always wins over the universe, and the unanimity rule does not
+apply to it. With no entry and no universe, the block has no base-note
+row.}
 }
 \value{
-\code{invisible(file_name)} — the path supplied in \code{file_name}.
+\code{invisible(file_name)}, the path supplied in \code{file_name}. The
+function is called for its side effect: it writes an \code{.xlsx} file with
+two sheets.
+\itemize{
+\item \code{"About"}, the first sheet: the survey metadata and a glossary of the
+two sample-size terms.
+\item \code{"Topline"}: one block per variable or per group. Its percentage cells
+stay numbers.
+}
+
+The effective N in the percentage header is correct on two-phase and
+domain-restricted designs. A block takes its base note from \code{base_notes}
+or, when the caller gives none, from the \code{universe} metadata.
 }
 \description{
 Produces a publication-quality topline frequency table for one or more
@@ -65,6 +95,73 @@ auto-classified (single-choice, SATA, or battery) via
 \code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} and rendered to its appropriate
 table block on a single sheet named \code{"Topline"}.
 }
+\details{
+\code{export_topline()} runs two stages before it writes any block. The role
+guard drops the columns of \code{vars} whose \code{role} metadata marks them as not
+substantive. The base-note lookup then resolves the caller's \code{base_notes}
+and the \code{universe} metadata once, for every variable.
+
+\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} reads the resolved \code{vars} and
+returns the value that selects the render route. No argument selects it.
+There are three routes:
+\itemize{
+\item \strong{Single-response.} One block per variable: one row per response
+value.
+\item \strong{Select-all-that-apply.} One block per group: one row per item, with
+the percentage of respondents who chose it.
+\item \strong{Battery.} One block per group: a preface row, then one sub-block per
+item. Each sub-block goes through the single-response route.
+}
+
+A select-all or battery group renders once for the whole group, however
+many of its members \code{vars} names.
+
+A \link[surveycore:survey_collection]{surveycore::survey_collection} is classified on its first member. Each
+block then shows one column per wave, plus a pooled \code{Total} column.
+
+\code{export_topline()} withholds no column. It has no banner and no
+\code{min_eff_n}.
+}
+\section{Workbook Layout}{
+
+The workbook has two sheets. Sheet 1 is \code{"About"}. It holds the survey
+metadata block and a glossary of the sample-size terms. A collection gets
+one metadata block per wave. The sheet has no withheld block, because
+\code{export_topline()} withholds nothing. Sheet 2 is \code{"Topline"}, with one
+block per variable or per group, in the order of \code{vars}.
+
+\strong{Single-response block.} The rows are, in order:
+\enumerate{
+\item The question text, bold, merged across the block.
+\item The base note, italic. Present only when a note resolves.
+\item The header row: \code{Response} in the label column, then the percentage
+header, then \code{N} when \code{show_n} is \code{TRUE}. The percentage header reads
+\verb{\%}, or \verb{\%} with \verb{(Eff N=...)} on a second line when \code{show_eff_n} is
+\code{TRUE}.
+\item One row per response value.
+\item A \code{Total} row of \verb{100\%} cells, with the total N when \code{show_n} is
+\code{TRUE}.
+}
+
+On a collection the header row has one cell per wave instead, each
+reading the wave name and \code{(n=...)}, plus a \code{Total} cell. These cells show
+no effective N.
+
+\strong{Select-all-that-apply block.} The headings are \code{Item}, \verb{\%} and \code{N}. The
+block has one row per item and no \code{Total} row.
+
+\strong{Battery block.} A bold merged preface row and an optional base-note
+row, then the single-response block once per item. Each sub-block takes the item's variable label as its
+title.
+
+Two facts differ from \code{\link[=export_crosstab]{export_crosstab()}}:
+\itemize{
+\item The percentage cells are numbers, not strings.
+\item A base note comes from \code{base_notes} first, and from a unanimous
+\code{universe} second.
+}
+}
+
 \examples{
 \dontrun{
 d <- surveycore::as_survey(
@@ -79,7 +176,10 @@ export_topline(d, vars = q1, file_name = "topline.xlsx")
 
 }
 \seealso{
-\code{\link[surveycore:get_freqs]{surveycore::get_freqs()}} for the underlying frequency function.
+\code{\link[=export_crosstab]{export_crosstab()}} for output with banner columns,
+\code{\link[surveycore:get_freqs]{surveycore::get_freqs()}} for the underlying frequency function,
+\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} for the classifier that selects
+the render route.
 
 Other frequency functions:
 \code{\link[=export_crosstab]{export_crosstab()}}

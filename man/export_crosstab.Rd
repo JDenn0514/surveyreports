@@ -28,29 +28,54 @@ export_crosstab(
 }
 \arguments{
 \item{design}{A survey design object created by
-\code{\link[surveycore:as_survey]{surveycore::as_survey()}}, \code{\link[surveycore:as_survey_replicate]{surveycore::as_survey_replicate()}}, or
-\code{\link[surveycore:as_survey_twophase]{surveycore::as_survey_twophase()}}. A
+\code{\link[surveycore:as_survey]{surveycore::as_survey()}}, \code{\link[surveycore:as_survey_replicate]{surveycore::as_survey_replicate()}},
+\code{\link[surveycore:as_survey_twophase]{surveycore::as_survey_twophase()}}, or
+\code{\link[surveycore:as_survey_nonprob]{surveycore::as_survey_nonprob()}}. A
 \link[surveycore:survey_collection]{surveycore::survey_collection} is \strong{not} accepted; use
 \code{\link[=export_topline]{export_topline()}} for wave-comparison (trend) output.}
 
 \item{vars}{<\code{\link[tidyselect:language]{tidy-select}}> Variable(s) to
 tabulate. Use bare column names (\code{q1}), \code{c(q1, q2)}, or tidyselect
-helpers such as \code{starts_with("q")}.}
+helpers such as \code{starts_with("q")}. A column that the design itself
+names (a weight, a cluster id, a stratum, an FPC, or a replicate
+weight) is an error. A column whose \code{role} metadata is \code{"weight"},
+\code{"identifier"}, \code{"paradata"}, or \code{"free_text"} is dropped with one
+warning that lists every dropped column. A column with no non-missing
+value is dropped with a warning. When every selected column is dropped,
+the function stops with an error.}
 
 \item{banner}{<\code{\link[tidyselect:language]{tidy-select}}> Banner (column)
-variable(s). Each unique level of each banner variable becomes a
-column in the crosstab table. Use bare column names or tidyselect
-helpers.}
+variable(s). Each level of each banner variable becomes a column in the
+crosstab table, headed by its value label. Use bare column names or
+tidyselect helpers.
+
+The role rule of \code{vars} applies here too: a column with a
+non-substantive \code{role} is dropped with a warning, and when every banner
+column is dropped, the function stops with its own error. A design
+column in \code{banner} is an error. Two label problems in a surviving banner
+column stop the function before any estimate runs:
+\itemize{
+\item one value label is mapped to two or more codes;
+\item two or more observed codes carry no value label. Under
+\code{na.rm = FALSE}, missing values in the column count as one more
+unlabelled code.
+}
+
+An element of \code{interactions} that names a dropped banner column is an
+error.}
 
 \item{file_name}{Path to the output \code{.xlsx} file. Must end in \code{.xlsx}.}
 
-\item{layout}{One of \code{"per_question"} (default) or \code{"stacked"}.
-Controls whether each question gets its own worksheet or all questions
-are stacked on a single sheet.}
+\item{layout}{One of \code{"per_question"} (default) or \code{"stacked"}. The sheet
+arrangement. \code{"per_question"} writes each question, or each SATA or
+battery group, on its own sheet, named for its first variable.
+\code{"stacked"} writes every block on one sheet named \code{"Crosstab"}, with one
+blank row between blocks. It does not change the render route.}
 
 \item{interactions}{Optional list of character vectors. Each element
 names two or more variables from \code{banner} whose levels will be crossed
-(interacted) to form additional crosstab columns. Default \code{NULL}.}
+(interacted) to form additional crosstab columns. A crossed cell is a
+subgroup, so \code{min_eff_n} applies to it. Default \code{NULL}.}
 
 \item{min_eff_n}{Numeric scalar, at or above \code{0}. \code{100} is the default.
 A subgroup whose effective sample size is below \code{min_eff_n} is not
@@ -129,19 +154,111 @@ to base descriptions (e.g.
 \code{c(q5 = "Base: adults who donated (n=425)")}). When a rendered table's
 first variable has an entry, its text is written as an italic row
 directly under the question title. For sata/battery groups the lookup
-key is the group's first member. Default \code{NULL} (no base rows).}
+key is the group's first member. Default \code{NULL}.
+
+A variable with no entry falls back to its \code{universe} metadata, written
+as given, with no \verb{Base:} prefix. A SATA or battery block takes the
+universe only when every member in the block carries the same text. A
+caller entry always wins over the universe, and the unanimity rule does
+not apply to it. With no entry and no universe, the block has no
+base-note row.}
 }
 \value{
-\code{invisible(file_name)} -- the path supplied in \code{file_name}.
+\code{invisible(file_name)}, the path supplied in \code{file_name}. The
+function is called for its side effect: it writes an \code{.xlsx} file.
+\itemize{
+\item The first sheet is \code{"About"}, with three blocks: the survey
+metadata, the subgroups not shown, and the glossary.
+\item The question sheets follow, as \code{layout} arranges them.
+\item Each percentage cell is a string, such as \code{"41.2\%"}. It reads \code{-}
+when the cell has no estimate, \verb{0\%} for a true zero, and \verb{<0.1\%} or
+\verb{>99.9\%} (at \code{decimals = 1}) for a value that would round to 0 or 100.
+\item Each table carries two italic sample-size rows, \verb{Unweighted sample size} and \verb{Effective sample size}, placed by \code{sample_size_display}.
+\item The Total column takes the \code{total_label} heading and has an empty
+spanner cell.
+\item No table has a per-response \code{N} column or a \verb{100\%} row.
+}
 }
 \description{
 Produces a publication-quality crosstab frequency table for one or more
 survey variables cross-tabulated against one or more banner variables,
-written to a styled \code{.xlsx} workbook. Variables are auto-classified
-(single-choice, SATA, or battery) via
-\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} and rendered according to
-\code{layout}.
+written to a styled \code{.xlsx} workbook.
+\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} reads the resolved \code{vars} and
+returns the question type (single-choice, SATA, or battery) that selects
+the render route; no argument selects it. \code{layout} chooses the sheet
+arrangement: one sheet per question group, or one \code{"Crosstab"} sheet.
 }
+\details{
+\code{export_crosstab()} runs two stages before it writes any block:
+\itemize{
+\item \strong{The role guard} drops the columns of \code{vars} and \code{banner} whose \code{role}
+metadata marks them as not substantive.
+\item \strong{The withholding step} computes the effective sample size of every
+banner level and every crossed cell of \code{interactions}. A subgroup below
+\code{min_eff_n} is withheld: it gets no column in any table, and one console
+warning lists every withheld subgroup. \code{withheld_note} sets where the
+workbook lists them.
+}
+
+\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} then reads the resolved \code{vars} and
+returns the value that selects the render route. There are three routes:
+\itemize{
+\item \strong{Single-response.} One block per variable, with one row per response
+value. The label column is \code{Response}.
+\item \strong{SATA (select-all-that-apply).} One block per group, with one row per
+item, showing the percentage who chose it. The label column is \code{Item}.
+\item \strong{Battery.} One block per group, with the rows of each item under the
+item's label. The block has two label columns, \code{Item} and \code{Response}, so
+it is one column wider than the others.
+}
+
+A SATA or battery group renders once for the whole group, however many of
+its members \code{vars} names. All three routes share the rows above and below
+the data rows. See the Workbook Layout section.
+}
+\section{Workbook Layout}{
+
+\strong{Sheets.} Sheet 1 is \code{"About"}. It holds up to three blocks:
+\itemize{
+\item \strong{Survey metadata.} The dataset metadata set on the design, and a
+\verb{Restricted to} row on a domain-restricted design.
+\item \strong{Subgroups not shown.} The \code{min_eff_n} in force and one line per
+withheld subgroup, or \code{None}. Present when \code{withheld_note = "once"} and
+\code{min_eff_n > 0}.
+\item \strong{What these numbers mean.} A glossary of the terms the workbook uses.
+}
+
+The question sheets follow. \code{layout = "per_question"} writes one sheet per
+block. \code{layout = "stacked"} writes every block on one \code{"Crosstab"} sheet.
+
+\strong{Columns.} The label column or columns come first. Then the Total
+column, when \code{show_total} is \code{TRUE}. Its heading is \code{total_label} and its
+spanner cell is empty. Then one column group per banner variable, then one
+per element of \code{interactions}. A spanner cell holds the banner variable's
+label, and each heading below it names one level. A group whose every
+level is withheld has no columns. The Total column stays when the full
+sample is below \code{min_eff_n}.
+
+\strong{Rows.} Each block writes these rows, in order:
+\enumerate{
+\item The question text, or the group preface.
+\item The base note. Present when a note resolves.
+\item The variance legend. Present when \code{variance} is not \code{NULL}.
+\item The spanner row.
+\item The heading row.
+\item \verb{Unweighted sample size} and \verb{Effective sample size}, when
+\code{sample_size_display = "top"}. \code{show_ess = FALSE} leaves out the
+second.
+\item One row per response value, or per SATA item. Under
+\code{variance_display = "row"}, a variance row follows each one.
+\item The two sample-size rows, when \code{sample_size_display = "bottom"}.
+\item The withheld lines, when \code{withheld_note = "every"} and a subgroup is
+withheld.
+}
+
+The block has no \verb{100\%} row and no per-response \code{N} column.
+}
+
 \examples{
 \dontrun{
 df <- data.frame(
@@ -156,7 +273,9 @@ export_crosstab(d, vars = q1, banner = group, file_name = "crosstab.xlsx")
 }
 \seealso{
 \code{\link[=export_topline]{export_topline()}} for topline (no banner) output,
-\code{\link[surveycore:get_freqs]{surveycore::get_freqs()}} for the underlying frequency function.
+\code{\link[surveycore:get_freqs]{surveycore::get_freqs()}} for the underlying frequency function,
+\code{\link[surveycore:classify_question_type]{surveycore::classify_question_type()}} for the classifier that selects
+the render route.
 
 Other frequency functions:
 \code{\link[=export_topline]{export_topline()}}

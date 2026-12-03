@@ -7,13 +7,23 @@
 #' table block on a single sheet named `"Topline"`.
 #'
 #' @param design A survey design object created by
-#'   [surveycore::as_survey()], [surveycore::as_survey_replicate()], or
-#'   [surveycore::as_survey_twophase()]. A [surveycore::survey_collection]
+#'   [surveycore::as_survey()], [surveycore::as_survey_replicate()],
+#'   [surveycore::as_survey_twophase()], or
+#'   [surveycore::as_survey_nonprob()]. A [surveycore::survey_collection]
 #'   is also accepted; the output will include a pooled "Total" column and
 #'   one column per wave.
 #' @param vars <[`tidy-select`][tidyselect::language]> Variable(s) to
 #'   tabulate. Use bare column names (`q1`), `c(q1, q2)`, or tidyselect
-#'   helpers such as `starts_with("q")`.
+#'   helpers such as `starts_with("q")`. The question structure of the
+#'   selected columns decides the shape of each block: single-response,
+#'   select-all-that-apply, or battery. See Details for the three routes.
+#'   A column that the design itself names (a weight, a cluster id, a
+#'   stratum, an FPC, or a replicate weight) is an error. A column whose
+#'   `role` metadata is `"weight"`, `"identifier"`, `"paradata"`, or
+#'   `"free_text"` is dropped with one warning that lists every dropped
+#'   column. A column with no non-missing value is dropped with a warning.
+#'   When every selected column is dropped, the function stops with an
+#'   error.
 #' @param file_name Path to the output `.xlsx` file. Must end in `.xlsx`.
 #' @param conf_level Numeric scalar in `(0, 1)`. Confidence level for
 #'   intervals when `variance = "ci"`. Default `0.95`.
@@ -34,9 +44,89 @@
 #'   first variable has an entry, its text is written as an italic row
 #'   directly under the question title. For sata/battery groups the lookup
 #'   key is the group's first member; battery sub-items are keyed by their
-#'   own variable names. Default `NULL` (no base rows).
+#'   own variable names. Default `NULL`.
 #'
-#' @returns `invisible(file_name)` — the path supplied in `file_name`.
+#'   A variable with no entry falls back to its `universe` metadata, written
+#'   as given, with no `Base:` prefix. A select-all or battery block takes the
+#'   universe only when every member in the block carries the same text. A
+#'   collection takes it only when every wave carries the same text. A caller
+#'   entry always wins over the universe, and the unanimity rule does not
+#'   apply to it. With no entry and no universe, the block has no base-note
+#'   row.
+#'
+#' @details
+#' `export_topline()` runs two stages before it writes any block. The role
+#' guard drops the columns of `vars` whose `role` metadata marks them as not
+#' substantive. The base-note lookup then resolves the caller's `base_notes`
+#' and the `universe` metadata once, for every variable.
+#'
+#' [surveycore::classify_question_type()] reads the resolved `vars` and
+#' returns the value that selects the render route. No argument selects it.
+#' There are three routes:
+#'
+#' - **Single-response.** One block per variable: one row per response
+#'   value.
+#' - **Select-all-that-apply.** One block per group: one row per item, with
+#'   the percentage of respondents who chose it.
+#' - **Battery.** One block per group: a preface row, then one sub-block per
+#'   item. Each sub-block goes through the single-response route.
+#'
+#' A select-all or battery group renders once for the whole group, however
+#' many of its members `vars` names.
+#'
+#' A [surveycore::survey_collection] is classified on its first member. Each
+#' block then shows one column per wave, plus a pooled `Total` column.
+#'
+#' `export_topline()` withholds no column. It has no banner and no
+#' `min_eff_n`.
+#'
+#' @section Workbook Layout:
+#' The workbook has two sheets. Sheet 1 is `"About"`. It holds the survey
+#' metadata block and a glossary of the sample-size terms. A collection gets
+#' one metadata block per wave. The sheet has no withheld block, because
+#' `export_topline()` withholds nothing. Sheet 2 is `"Topline"`, with one
+#' block per variable or per group, in the order of `vars`.
+#'
+#' **Single-response block.** The rows are, in order:
+#'
+#' 1. The question text, bold, merged across the block.
+#' 2. The base note, italic. Present only when a note resolves.
+#' 3. The header row: `Response` in the label column, then the percentage
+#'    header, then `N` when `show_n` is `TRUE`. The percentage header reads
+#'    `%`, or `%` with `(Eff N=...)` on a second line when `show_eff_n` is
+#'    `TRUE`.
+#' 4. One row per response value.
+#' 5. A `Total` row of `100%` cells, with the total N when `show_n` is
+#'    `TRUE`.
+#'
+#' On a collection the header row has one cell per wave instead, each
+#' reading the wave name and `(n=...)`, plus a `Total` cell. These cells show
+#' no effective N.
+#'
+#' **Select-all-that-apply block.** The headings are `Item`, `%` and `N`. The
+#' block has one row per item and no `Total` row.
+#'
+#' **Battery block.** A bold merged preface row and an optional base-note
+#' row, then the single-response block once per item. Each sub-block takes the item's variable label as its
+#' title.
+#'
+#' Two facts differ from [export_crosstab()]:
+#'
+#' - The percentage cells are numbers, not strings.
+#' - A base note comes from `base_notes` first, and from a unanimous
+#'   `universe` second.
+#'
+#' @returns `invisible(file_name)`, the path supplied in `file_name`. The
+#'   function is called for its side effect: it writes an `.xlsx` file with
+#'   two sheets.
+#'   - `"About"`, the first sheet: the survey metadata and a glossary of the
+#'     two sample-size terms.
+#'   - `"Topline"`: one block per variable or per group. Its percentage cells
+#'     stay numbers.
+#'
+#'   The effective N in the percentage header is correct on two-phase and
+#'   domain-restricted designs. A block takes its base note from `base_notes`
+#'   or, when the caller gives none, from the `universe` metadata.
 #'
 #' @examples
 #' \dontrun{
@@ -51,7 +141,10 @@
 #' }
 #'
 #' @family frequency functions
-#' @seealso [surveycore::get_freqs()] for the underlying frequency function.
+#' @seealso [export_crosstab()] for output with banner columns,
+#'   [surveycore::get_freqs()] for the underlying frequency function,
+#'   [surveycore::classify_question_type()] for the classifier that selects
+#'   the render route.
 #' @export
 export_topline <- function(
   design,
