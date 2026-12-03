@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+    # Skip PRs that change only notes and docs. A PR that edits a workflow
+    # still runs, because its own run is the only check of the YAML.
+    paths-ignore:
+      - 'changelog/**'
+      - 'plans/**'
+      - '.claude/**'
+      - '**.md'
 
 name: R-CMD-check.yaml
 
