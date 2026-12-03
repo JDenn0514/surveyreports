@@ -186,9 +186,12 @@ hints, no file paths from `R/`, no internal helper names.
   |----------|-------------|---------|----------|-----------|
   | ... | taylor / replicate / twophase / nonprob | ... | ... | 1e-10 |
 
-- **Cross-design** — every scenario runs against every design type in
-  `.claude/rules/testing.md`, Cross-design testing. A row naming one design
-  type only is a gap. A function that takes no design has no such row.
+- **Cross-design** — every number, count, withholding, two-phase and
+  missing-data scenario runs against every design type in
+  `.claude/rules/testing.md`, Cross-design testing. Such a row naming one
+  design type only is a gap. A layout, style or text row may name taylor
+  alone, backed by the function's table-shape row. A function that takes no
+  design has no such row.
 - **Error paths** — one row per named error class
 
   | Error class | Trigger | Pattern |

@@ -107,9 +107,12 @@ Required sections:
 
 Two rules carry the most weight:
 
-- **Every scenario covers every design type** in `.claude/rules/testing.md`,
-  Cross-design testing. A row naming one design type only is a gap. This is
-  the surveyreports equivalent of an invariant check.
+- **Every number, count, withholding, two-phase and missing-data scenario
+  covers every design type** in `.claude/rules/testing.md`, Cross-design
+  testing. Such a row naming one design type only is a gap. A layout, style
+  or text row names taylor, and the function needs one table-shape row on
+  all four designs. This is the surveyreports equivalent of an invariant
+  check.
 - **Every error class from the spec gets both assertions** —
   `expect_error(class = )` and `expect_snapshot(error = TRUE)`.
 

@@ -73,9 +73,12 @@ Do not silently change it.
 
 `.claude/rules/testing.md` requires every function that accepts a `design` to
 be tested against all four `survey_base` subclasses from `make_all_designs()` —
-taylor, replicate, twophase, and nonprob. A scenario run against one design
-type only is a BLOCK, classification `contract-miss`, even when that one run
-passes.
+taylor, replicate, twophase, and nonprob. Its **Cross-design testing** table
+says which checks run on all four: numbers, counts, withholding, two-phase
+rows, missing data and the happy path. A scenario of that kind run against
+one design type only is a BLOCK, classification `contract-miss`, even when
+that one run passes. A layout, style or text scenario may run on taylor
+alone when the function has its table-shape block on all four designs.
 
 `pool_pvals()` takes a list of tibbles, not a design. This rule does not apply
 to it; mark its row N/A.

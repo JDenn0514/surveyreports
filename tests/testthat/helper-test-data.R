@@ -23,10 +23,36 @@ make_survey_data <- function(n = 200L, n_psu = 10L, n_strata = 5L, seed = 42L) {
   )
 }
 
+# make_all_designs() builds the four designs once per seed in each test
+# process, and gives back the stored copy after that. The designs hold no
+# environment, so a test that changes its copy cannot change the stored one.
+#
+# make_survey_data() calls set.seed(). A test can draw random numbers after
+# make_all_designs() returns, so a stored copy also puts back the RNG state
+# that the first build left.
+design_cache <- new.env(parent = emptyenv())
+
 #' @keywords internal
 make_all_designs <- function(seed = 42L) {
   skip_if_not_installed("surveycore")
 
+  key <- as.character(seed)
+  hit <- design_cache[[key]]
+  if (is.null(hit)) {
+    designs <- build_all_designs(seed)
+    hit <- list(
+      designs = designs,
+      rng = get(".Random.seed", envir = globalenv())
+    )
+    design_cache[[key]] <- hit
+  } else {
+    assign(".Random.seed", hit$rng, envir = globalenv())
+  }
+  hit$designs
+}
+
+#' @keywords internal
+build_all_designs <- function(seed) {
   df <- make_survey_data(seed = seed)
   n_psu <- length(unique(df$psu))
   psus <- unique(df$psu)
