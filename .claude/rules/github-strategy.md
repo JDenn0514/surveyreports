@@ -12,7 +12,7 @@
 | Commit format | Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`) |
 | PR granularity | One PR per logical unit of work |
 | Versioning | `X.Y.Z.9000` on `develop`; `X.Y.Z` on `main` after release |
-| CI | R-CMD-check required on `main` and `develop`; all PRs |
+| CI | R-CMD-check on every PR; macOS only on PRs into `main` and pushes to `main` — see **CI** |
 | Release workflow | Use `/merge-main` |
 
 ---
@@ -150,6 +150,42 @@ Squash merge commit: `feat(export): add base notes to topline and crosstab (#3)`
 | `v0.1.0` | Core output functions — `export_topline()`, `export_crosstab()` |
 | `v0.2.0` | Reporting helpers beyond the two export functions |
 | `v1.0.0` | Stable API, CRAN submission |
+
+---
+
+## CI
+
+Three workflows live in `.github/workflows/`. Each job runs once per
+change:
+
+| Event | R-CMD-check | test-coverage | pkgdown |
+|-------|-------------|---------------|---------|
+| PR into `develop` | Windows + 3 Ubuntu (devel, release, oldrel-1) | yes | yes (build only) |
+| PR into `main` (release) | all 5, macOS included | yes | yes (build only) |
+| Push to `develop` | — | yes | — |
+| Push to `main` | all 5 | yes | yes (deploys the site) |
+
+- **macOS runs only for a release.** GitHub has few hosted macOS arm64
+  runners. A job that waits 15 minutes for one is cancelled, with the
+  annotation "not acquired by Runner of type hosted". That is a capacity
+  problem, not a test failure: rerun it with `gh run rerun <id> --failed`.
+  In the run history to 2026-12-03, macOS never failed on its own.
+- **No R-CMD-check on push to `develop`.** The PR run already checked the
+  same code. test-coverage still runs there, because Codecov compares each
+  PR's coverage with the latest `develop` upload.
+- **Docs-only PRs start no run.** A PR that changes only `changelog/`,
+  `plans/`, `.claude/`, or `.md` files skips R-CMD-check and
+  test-coverage. pkgdown skips the same folders but not `.md` files,
+  because `README.md` and `NEWS.md` feed the site. A PR that edits a
+  workflow always runs: its own run is the only check of the YAML.
+- **A new push to a PR cancels the older run on that PR.** Pushes to
+  `main` and `develop` always finish.
+- **The R-CMD-check badge shows `main`** (`?branch=main`), because
+  `develop` gets no R-CMD-check push runs.
+
+A change to a workflow goes on a `chore/` branch with scope `ci`, so the PR
+run checks the YAML. When no R code changes, merge once the run lists its
+jobs — the R results add nothing new.
 
 ---
 

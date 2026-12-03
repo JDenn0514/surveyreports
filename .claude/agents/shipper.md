@@ -116,11 +116,12 @@ compares it with the current tree hash. When the two are equal, it skips the
 pre-flight check, because the tester already ran the gates on that code.
 
 Required CI check, for the main session's reference: the `R-CMD-check.yaml`
-matrix jobs. This repo runs five — `macos-latest (release)`,
-`windows-latest (release)`, `ubuntu-latest (devel)`,
-`ubuntu-latest (release)`, `ubuntu-latest (oldrel-1)`. The `pkgdown` and
-`test-coverage` workflows also run on the PR; treat them as informational
-unless branch protection says otherwise.
+matrix jobs. A PR into `develop` runs four — `windows-latest (release)`,
+`ubuntu-latest (devel)`, `ubuntu-latest (release)`,
+`ubuntu-latest (oldrel-1)`. A release PR into `main` also runs
+`macos-latest (release)`. `.claude/rules/github-strategy.md`, **CI**, holds
+the full table. The `pkgdown` and `test-coverage` workflows also run on the
+PR; treat them as informational unless branch protection says otherwise.
 
 ## Step 4 — Record the ship
 
