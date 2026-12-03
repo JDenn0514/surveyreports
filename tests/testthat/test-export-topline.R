@@ -2,6 +2,40 @@
 
 # 1. Happy paths ------------------------------------------------------------------
 
+# The table-shape test of .claude/rules/testing.md, Cross-design testing. The
+# layout, style and text blocks of the "Topline" sheet run on taylor alone.
+# They are safe only while every design writes a table of the same shape as
+# taylor's: the same sheets, the same number of rows and columns, and the same
+# labels in column A. The numbers in the cells may differ.
+test_that("export_topline() writes a table of the same shape on every design", {
+  skip_if_not_installed("surveycore")
+  designs <- make_all_designs(seed = 42)
+  expect_identical(length(designs), 4L)
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  vars <- c("q1", "sata_a", "sata_b", "sata_c", "bat_1", "bat_2", "bat_3")
+
+  shapes <- lapply(designs, function(d) {
+    fresh_path(out)
+    topline_quiet(
+      cover_design(d),
+      vars = tidyselect::all_of(vars),
+      file_name = out
+    )
+    sheets <- openxlsx2::wb_load(out)$get_sheet_names()
+    lapply(stats::setNames(sheets, sheets), function(sheet) {
+      rows <- sheet_rows(out, sheet)
+      list(dim = dim(rows), col_a = as.character(rows[[1L]]))
+    })
+  })
+  for (nm in setdiff(names(shapes), "taylor")) {
+    expect_identical(
+      shapes[[nm]],
+      shapes$taylor,
+      label = paste0(nm, ": the table shape")
+    )
+  }
+})
+
 test_that("make_all_designs() returns one design per survey_base subclass", {
   skip_if_not_installed("surveycore")
   designs <- make_all_designs(seed = 42)
@@ -2844,4 +2878,556 @@ test_that("export_topline() styles the About sheet of a collection (TY-10)", {
 
   expect_identical(hs_widths(wb, "About")[1:2], c(44L, 90L))
   expect_true(hs_grid_hidden(wb, "About"))
+})
+
+# 20. House style: the Topline sheet -------------------------------------------
+# The "Topline" sheet takes house style B1 (spec 3.21.4). The look changes and
+# no value does: TP-09 to TP-12 and TN-04 hold the content. The readers and
+# expected_height() are in helper-house-style.R. Every row runs on the taylor
+# design of make_all_designs(seed = 42), backed by the table-shape test of
+# section 1, except TY-09, which runs on the two-wave collection of TC-01.
+
+# Writes a topline workbook and loads it back.
+ty_write <- function(d, out, ...) {
+  fresh_path(out)
+  topline_quiet(d, file_name = out, ...)
+  openxlsx2::wb_load(out)
+}
+
+# The cell styles of spec 3.21.4, as the readers of helper-house-style.R
+# return them.
+ty_title <- list(
+  font = "Calibri",
+  size = 12,
+  bold = TRUE,
+  colour = "FFFFFFFF",
+  fill = hs_navy,
+  h = "left",
+  v = "center",
+  wrap = TRUE,
+  indent = 1L
+)
+ty_note <- list(
+  font = "Calibri",
+  size = 10,
+  bold = FALSE,
+  italic = TRUE,
+  colour = "FF404040",
+  fill = "none",
+  h = "left",
+  v = "center",
+  wrap = TRUE
+)
+ty_heading <- list(
+  font = "Calibri",
+  size = 11,
+  bold = TRUE,
+  colour = hs_navy,
+  fill = "FFDDE5F0",
+  v = "center",
+  wrap = TRUE,
+  bottom = hs_rule_heading
+)
+ty_item_heading <- list(
+  font = "Calibri",
+  size = 11,
+  bold = TRUE,
+  colour = hs_navy,
+  fill = "none",
+  h = "left",
+  v = "center",
+  wrap = TRUE
+)
+
+# The q1 block of the TY-02 call: title, base note, heading, the three
+# response rows and the Total row, in columns A to C.
+ty_q1_rows <- list(title = 1L, note = 2L, heading = 3L, body = 4:6, total = 7L)
+
+ty_q1_call <- function(d, out) {
+  ty_write(
+    note_design(d),
+    out,
+    vars = q1,
+    show_n = TRUE,
+    base_notes = c(q1 = "Base: all adults")
+  )
+}
+
+# The rows of each battery item table: the item heading row, the heading row,
+# the body rows and the Total row, found from column A.
+ty_item_rows <- function(path, labels) {
+  col_a <- topline_col_a(path)
+  lapply(stats::setNames(labels, labels), function(label) {
+    h <- match(label, col_a)
+    total <- h + match("Total", col_a[seq.int(h + 1L, length(col_a))])
+    list(
+      item = h,
+      heading = h + 1L,
+      body = seq.int(h + 2L, total - 1L),
+      total = total
+    )
+  })
+}
+
+test_that("export_topline() sets the base font, hides gridlines and sets no pane (TY-01)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    wb <- ty_write(
+      note_design(designs[[nm]]),
+      out,
+      vars = c(q1, sata_a, sata_b, sata_c, bat_1, bat_2, bat_3)
+    )
+
+    font <- hs_first_font(wb)
+    expect_match(font, '<name val="Calibri"/>', fixed = TRUE, label = nm)
+    expect_match(font, '<sz val="11"/>', fixed = TRUE, label = nm)
+    expect_match(font, '<color rgb="FF000000"/>', fixed = TRUE, label = nm)
+    expect_false(
+      grepl("<scheme", font, fixed = TRUE),
+      label = paste0(nm, ": no scheme")
+    )
+    for (sheet in c("About", "Topline")) {
+      expect_true(
+        hs_grid_hidden(wb, sheet),
+        label = paste0(nm, ": ", sheet, " hides the gridlines")
+      )
+    }
+    expect_identical(hs_pane(wb, "Topline"), "", label = paste0(nm, ": pane"))
+  }
+})
+
+test_that("export_topline() styles the single-response block (TY-02)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  r <- ty_q1_rows
+
+  for (nm in names(designs)) {
+    wb <- ty_q1_call(designs[[nm]], out)
+    col_a <- topline_col_a(out)
+    expect_identical(
+      col_a[c(r$heading, r$total)],
+      c("Response", "Total"),
+      label = paste0(nm, ": the block rows")
+    )
+
+    expect_hs_style(wb, "Topline", r$title, 1L, ty_title, nm)
+    expect_true("A1:C1" %in% hs_merges(wb, "Topline"), label = nm)
+    expect_true("A2:C2" %in% hs_merges(wb, "Topline"), label = nm)
+    expect_hs_style(wb, "Topline", r$note, 1L, ty_note, nm)
+
+    for (col in 1:3) {
+      expect_hs_style(wb, "Topline", r$heading, col, ty_heading, nm)
+    }
+    expect_hs_style(wb, "Topline", r$heading, 1L, list(h = "left"), nm)
+    for (col in 2:3) {
+      expect_hs_style(wb, "Topline", r$heading, col, list(h = "center"), nm)
+    }
+
+    for (row in r$body) {
+      expect_hs_style(
+        wb,
+        "Topline",
+        row,
+        1L,
+        list(
+          font = "Calibri",
+          size = 11,
+          bold = FALSE,
+          colour = "FF000000",
+          h = "left",
+          v = "center",
+          wrap = TRUE
+        ),
+        nm
+      )
+      expect_true(hs_is_number(wb, "Topline", row, 2L), label = nm)
+      expect_hs_style(
+        wb,
+        "Topline",
+        row,
+        2L,
+        list(size = 11, h = "right", v = "center", numfmt = "General"),
+        nm
+      )
+      expect_true(hs_is_number(wb, "Topline", row, 3L), label = nm)
+      expect_hs_style(
+        wb,
+        "Topline",
+        row,
+        3L,
+        list(size = 11, h = "right", v = "center", numfmt = "#,##0"),
+        nm
+      )
+    }
+
+    total <- list(
+      font = "Calibri",
+      size = 11,
+      bold = TRUE,
+      colour = "FF000000",
+      v = "center",
+      top = hs_rule_counts
+    )
+    for (col in 1:3) {
+      expect_hs_style(wb, "Topline", r$total, col, total, nm)
+    }
+    expect_hs_style(wb, "Topline", r$total, 1L, list(h = "left"), nm)
+    expect_hs_style(wb, "Topline", r$total, 2L, list(h = "right"), nm)
+    expect_hs_style(
+      wb,
+      "Topline",
+      r$total,
+      3L,
+      list(h = "right", numfmt = "#,##0"),
+      nm
+    )
+  }
+})
+
+test_that("export_topline() stripes alternate body rows (TY-03)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  r <- ty_q1_rows
+
+  for (nm in names(designs)) {
+    wb <- ty_q1_call(designs[[nm]], out)
+    for (k in seq_along(r$body)) {
+      want <- if (k %% 2L == 0L) hs_stripe else "none"
+      for (col in 1:3) {
+        expect_identical(
+          hs_style_at(wb, "Topline", r$body[[k]], col)$fill,
+          want,
+          label = paste0(nm, ": body row ", k, ", column ", col)
+        )
+      }
+    }
+    for (col in 1:3) {
+      expect_identical(
+        hs_style_at(wb, "Topline", r$total, col)$fill,
+        "none",
+        label = paste0(nm, ": Total row, column ", col)
+      )
+    }
+  }
+})
+
+# Asserts the thin box-grey outline of one table, from row `first` to row
+# `last`, over columns 1 to `n_cols`.
+expect_ty_box <- function(wb, first, last, n_cols, label) {
+  for (col in seq_len(n_cols)) {
+    expect_identical(
+      hs_style_at(wb, "Topline", first, col)$top,
+      hs_box,
+      label = paste0(label, ": box top, column ", col)
+    )
+    expect_identical(
+      hs_style_at(wb, "Topline", last, col)$bottom,
+      hs_box,
+      label = paste0(label, ": box bottom, column ", col)
+    )
+  }
+  for (row in seq.int(first, last)) {
+    expect_identical(
+      hs_style_at(wb, "Topline", row, 1L)$left,
+      hs_box,
+      label = paste0(label, ": box left, row ", row)
+    )
+    expect_identical(
+      hs_style_at(wb, "Topline", row, n_cols)$right,
+      hs_box,
+      label = paste0(label, ": box right, row ", row)
+    )
+  }
+}
+
+# Asserts the column B edge from row `first` to row `last`, and that no other
+# cell of rows `rows` in columns 1 to `n_cols` holds a left medium border.
+expect_ty_edge <- function(wb, first, last, rows, n_cols, label) {
+  for (row in rows) {
+    for (col in seq_len(n_cols)) {
+      left <- hs_style_at(wb, "Topline", row, col)$left
+      if (col == 2L && row >= first && row <= last) {
+        expect_identical(left, hs_edge, label = paste0(label, ": B", row))
+      } else {
+        expect_false(
+          startsWith(left, "medium"),
+          label = paste0(label, ": no edge at ", col, ",", row)
+        )
+      }
+    }
+  }
+}
+
+test_that("export_topline() boxes the block and edges column B (TY-04)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  r <- ty_q1_rows
+
+  for (nm in names(designs)) {
+    wb <- ty_q1_call(designs[[nm]], out)
+    expect_ty_box(wb, r$title, r$total, 3L, nm)
+    expect_ty_edge(wb, r$heading, r$total, r$title:r$total, 3L, nm)
+  }
+})
+
+test_that("export_topline() styles the SATA block (TY-05)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    wb <- ty_write(
+      note_design(designs[[nm]]),
+      out,
+      vars = c(sata_a, sata_b, sata_c)
+    )
+    col_a <- topline_col_a(out)
+    expect_identical(
+      col_a,
+      c(
+        "Which of the following apply to you?",
+        "Item",
+        "Option A",
+        "Option B",
+        "Option C"
+      ),
+      label = paste0(nm, ": no Total row")
+    )
+
+    expect_hs_style(wb, "Topline", 1L, 1L, ty_title, nm)
+    for (k in 1:3) {
+      want <- if (k %% 2L == 0L) hs_stripe else "none"
+      for (col in 1:3) {
+        expect_identical(
+          hs_style_at(wb, "Topline", 2L + k, col)$fill,
+          want,
+          label = paste0(nm, ": item row ", k, ", column ", col)
+        )
+      }
+    }
+    expect_ty_box(wb, 1L, 5L, 3L, nm)
+    expect_ty_edge(wb, 2L, 5L, 1:5, 3L, nm)
+  }
+})
+
+test_that("export_topline() styles the battery block (TY-06)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  universe <- "Rated by all adults."
+  labels <- c("Item one", "Item two", "Item three")
+
+  for (nm in names(designs)) {
+    d <- surveycore::set_universe(
+      note_design(designs[[nm]]),
+      bat_1 = universe,
+      bat_2 = universe,
+      bat_3 = universe
+    )
+    wb <- ty_write(d, out, vars = c(bat_1, bat_2, bat_3))
+    col_a <- topline_col_a(out)
+    expect_identical(col_a[[2L]], universe, label = paste0(nm, ": base note"))
+
+    # The preface and its base note stand alone, with no border.
+    expect_hs_style(wb, "Topline", 1L, 1L, ty_title, nm)
+    expect_hs_style(wb, "Topline", 2L, 1L, ty_note, nm)
+    none <- list(top = "none", bottom = "none", left = "none", right = "none")
+    for (row in 1:2) {
+      for (col in 1:3) {
+        expect_hs_style(wb, "Topline", row, col, none, paste(nm, "preface"))
+      }
+    }
+
+    items <- ty_item_rows(out, labels)
+    for (label in labels) {
+      it <- items[[label]]
+      lbl <- paste0(nm, ", ", label)
+      expect_hs_style(wb, "Topline", it$item, 1L, ty_item_heading, lbl)
+      expect_true(
+        paste0("A", it$item, ":C", it$item) %in% hs_merges(wb, "Topline"),
+        label = paste0(lbl, ": merged")
+      )
+      expect_ty_box(wb, it$item, it$total, 3L, lbl)
+      expect_ty_edge(wb, it$heading, it$total, it$item:it$total, 3L, lbl)
+    }
+  }
+})
+
+test_that("export_topline() sets column A to 44 and data columns to 10 (TY-07)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(designs)) {
+    d <- note_design(designs[[nm]])
+    wb <- ty_write(d, out, vars = q1, show_n = TRUE)
+    expect_identical(
+      hs_widths(wb, "Topline"),
+      c(44L, 10L, 10L),
+      label = paste0(nm, ": show_n = TRUE")
+    )
+    wb <- ty_write(d, out, vars = q1, show_n = FALSE)
+    expect_identical(
+      hs_widths(wb, "Topline"),
+      c(44L, 10L),
+      label = paste0(nm, ": show_n = FALSE")
+    )
+  }
+})
+
+test_that("export_topline() sizes the title row from its text and no other row (TY-08)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  long_label <- paste(
+    "Thinking about the past twelve months, how strongly do you agree or",
+    "disagree that the services in your local area have met the needs of",
+    "your household?"
+  )
+  expect_gt(nchar(long_label), 140L)
+  r <- ty_q1_rows
+
+  for (nm in names(designs)) {
+    d <- surveycore::set_var_label(note_design(designs[[nm]]), q1 = long_label)
+    wb <- ty_write(
+      d,
+      out,
+      vars = q1,
+      show_eff_n = TRUE,
+      base_notes = c(q1 = "Base: all adults")
+    )
+    col_a <- topline_col_a(out)
+    expect_identical(col_a[[r$title]], long_label, label = nm)
+    block <- topline_block(out)
+    expect_match(
+      block$B[block$row == r$heading],
+      "Eff N=",
+      fixed = TRUE,
+      label = nm
+    )
+
+    title_height <- expected_height(long_label, 64, 12, bold = TRUE)
+    expect_gt(title_height, 21)
+    expect_identical(
+      hs_height(wb, "Topline", r$title),
+      title_height,
+      label = paste0(nm, ": title")
+    )
+    expect_identical(
+      hs_height(wb, "Topline", r$note),
+      18,
+      label = paste0(nm, ": base note")
+    )
+    for (row in c(r$heading, r$body, r$total)) {
+      expect_identical(
+        hs_height(wb, "Topline", row),
+        NA_real_,
+        label = paste0(nm, ": row ", row, " stores no height")
+      )
+    }
+  }
+})
+
+test_that("export_topline() styles the collection path (TY-09)", {
+  skip_if_not_installed("surveycore")
+  universe <- "Asked of all adults."
+  coll <- cover_collection(
+    surveycore::set_universe(make_all_designs(seed = 42)$taylor, q1 = universe),
+    surveycore::set_universe(make_all_designs(seed = 7)$taylor, q1 = universe)
+  )
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  export_topline(coll, vars = q1, file_name = out)
+  wb <- openxlsx2::wb_load(out)
+  r <- ty_q1_rows
+
+  heading <- openxlsx2::wb_to_df(
+    out,
+    sheet = "Topline",
+    col_names = FALSE,
+    rows = r$heading,
+    cols = 1:4
+  )
+  expect_identical(as.character(heading[1L, 1L]), "Response")
+  expect_identical(as.character(heading[1L, 2L]), "Total")
+  expect_match(as.character(heading[1L, 3L]), "^w1")
+  expect_match(as.character(heading[1L, 4L]), "^w2")
+
+  for (col in 1:4) {
+    expect_hs_style(wb, "Topline", r$heading, col, ty_heading, "collection")
+  }
+  for (col in 2:4) {
+    expect_hs_style(
+      wb,
+      "Topline",
+      r$heading,
+      col,
+      list(h = "center"),
+      "collection"
+    )
+  }
+  expect_identical(hs_height(wb, "Topline", r$heading), NA_real_)
+  expect_identical(hs_widths(wb, "Topline"), c(44L, 10L, 10L, 10L))
+  expect_ty_edge(
+    wb,
+    r$heading,
+    r$total,
+    r$title:r$total,
+    4L,
+    "collection"
+  )
+})
+
+test_that("export_topline() sizes each battery item heading from its text (TY-11)", {
+  skip_if_not_installed("surveycore")
+  # Style only: the design type cannot change it, so taylor is enough.
+  designs <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+  long_label <- paste(
+    "How satisfied are you with the time it takes to get a reply when you",
+    "contact the office by phone?"
+  )
+  expect_gt(nchar(long_label), 90L)
+  labels <- c(long_label, "Item two", "Item three")
+
+  for (nm in names(designs)) {
+    d <- surveycore::set_var_label(
+      note_design(designs[[nm]]),
+      bat_1 = long_label
+    )
+    wb <- ty_write(d, out, vars = c(bat_1, bat_2, bat_3), show_n = TRUE)
+    items <- ty_item_rows(out, labels)
+
+    for (label in labels) {
+      it <- items[[label]]
+      lbl <- paste0(nm, ", ", label)
+      want <- max(19, expected_height(label, 64, 11, bold = TRUE))
+      expect_identical(
+        hs_height(wb, "Topline", it$item),
+        want,
+        label = paste0(lbl, ": item heading")
+      )
+      for (row in c(it$heading, it$body, it$total)) {
+        expect_identical(
+          hs_height(wb, "Topline", row),
+          NA_real_,
+          label = paste0(lbl, ": row ", row, " stores no height")
+        )
+      }
+    }
+    expect_gt(hs_height(wb, "Topline", items[[long_label]]$item), 19)
+  }
 })

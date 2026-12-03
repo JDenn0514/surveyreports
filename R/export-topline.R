@@ -158,11 +158,13 @@ export_topline <- function(
   # interval, so the glossary carries no `Confidence intervals` entry (spec
   # 2.3, gap 19). `variance` still reaches get_freqs() above.
   wb <- .build_workbook(design, decimals = decimals)
-  wb <- openxlsx2::wb_add_worksheet(wb, "Topline")
+  wb <- openxlsx2::wb_add_worksheet(wb, "Topline", grid_lines = FALSE)
+  style <- .build_house_style()
 
-  # Render loop
+  # Render loop. `n_cols` is the widest block, which sets the widths below.
   groups_done <- character(0)
   current_row <- 1L
+  n_cols <- 1L
 
   for (var in vars_resolved) {
     row_info <- classify_out[classify_out$variable == var, ]
@@ -185,7 +187,8 @@ export_topline <- function(
         show_eff_n,
         decimals,
         freq_result$suppressed,
-        resolved_notes
+        resolved_notes,
+        style = style
       )
     } else if (vtype == "sata") {
       group_vars <- classify_out$variable[classify_out$group == group_id]
@@ -201,7 +204,8 @@ export_topline <- function(
         show_eff_n,
         decimals,
         freq_result$suppressed,
-        resolved_notes
+        resolved_notes,
+        style = style
       )
       groups_done <- c(groups_done, as.character(group_id))
     } else {
@@ -219,14 +223,25 @@ export_topline <- function(
         show_eff_n,
         decimals,
         freq_result$suppressed,
-        resolved_notes
+        resolved_notes,
+        style = style
       )
       groups_done <- c(groups_done, as.character(group_id))
     }
 
     wb <- result$wb
     current_row <- result$next_row + 1L
+    n_cols <- max(n_cols, result$n_cols)
   }
+
+  # The topline widths, set once for the sheet (spec 3.21.4): column A 44,
+  # every data column 10. The sheet has no freeze pane.
+  wb <- openxlsx2::wb_set_col_widths(
+    wb,
+    sheet = "Topline",
+    cols = seq_len(n_cols),
+    widths = .topline_widths(n_cols, style)
+  )
 
   openxlsx2::wb_save(wb, file_name)
   invisible(file_name)
@@ -234,6 +249,13 @@ export_topline <- function(
 
 # -- Render helpers ---------------------------------------------------------------
 
+# The three routes write their values and merges, build a layout record of
+# the rows they wrote, and style each table once with .write_block_style()
+# (spec 3.21.4, spec 3.21.7). Each returns list(wb = , next_row = ,
+# n_cols = ), where n_cols is the block's column count, which
+# export_topline() reads to set the widths. `style` is .build_house_style().
+# `item_heading` is TRUE when .render_topline_battery() calls the single route
+# for one item: the title row is then the item heading.
 #' @keywords internal
 #' @noRd
 .render_topline_single <- function(
@@ -245,7 +267,9 @@ export_topline <- function(
   show_eff_n,
   decimals,
   suppressed,
-  base_notes = NULL
+  base_notes = NULL,
+  item_heading = FALSE,
+  style = .build_house_style()
 ) {
   question_text <- frame$question_text[[1L]]
 
@@ -268,7 +292,7 @@ export_topline <- function(
     n_cols <- 1L + 1L + as.integer(show_n)
   }
 
-  # Row 1: question text (merged, bold)
+  # Row 1: question text, merged across the block
   wb <- openxlsx2::wb_add_data(
     wb,
     sheet = sheet,
@@ -283,14 +307,8 @@ export_topline <- function(
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
   }
-  wb <- openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = start_row, cols = 1L),
-    bold = TRUE
-  )
 
-  # Optional italic base-note row directly under the title
+  # Optional base-note row directly under the title
   base_note <- .base_note_for(frame, base_notes)
   note_shift <- if (is.null(base_note)) 0L else 1L
   if (note_shift == 1L) {
@@ -469,6 +487,21 @@ export_topline <- function(
     }
   }
 
+  layout <- .topline_layout(
+    n_cols,
+    style,
+    title = start_row,
+    title_text = question_text,
+    item_heading = item_heading,
+    note = if (note_shift == 1L) start_row + 1L else integer(0),
+    note_text = if (note_shift == 1L) base_note else character(0),
+    heading = header_row,
+    body = seq.int(data_start, length.out = length(values)),
+    total = total_row_num,
+    n_col = if (!has_waves && show_n) 3L else integer(0)
+  )
+  wb <- .write_block_style(wb, sheet, layout, style)
+
   # Suppression footnote (unreachable from export_topline(); used by export_crosstab())
   next_row <- total_row_num + 1L
   # nocov start
@@ -478,7 +511,7 @@ export_topline <- function(
   }
   # nocov end
 
-  list(wb = wb, next_row = next_row)
+  list(wb = wb, next_row = next_row, n_cols = n_cols)
 }
 
 #' @keywords internal
@@ -492,14 +525,15 @@ export_topline <- function(
   show_eff_n,
   decimals,
   suppressed,
-  base_notes = NULL
+  base_notes = NULL,
+  style = .build_house_style()
 ) {
   question_text <- .group_header_text(frame)
   sata_vars <- unique(frame$variable)
 
   n_cols <- 1L + 1L + as.integer(show_n)
 
-  # Row 1: question preface (merged, bold)
+  # Row 1: question preface, merged across the block
   wb <- openxlsx2::wb_add_data(
     wb,
     sheet = sheet,
@@ -514,14 +548,8 @@ export_topline <- function(
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
   }
-  wb <- openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = start_row, cols = 1L),
-    bold = TRUE
-  )
 
-  # Optional italic base-note row directly under the title
+  # Optional base-note row directly under the title
   base_note <- .base_note_for(frame, base_notes)
   note_shift <- if (is.null(base_note)) 0L else 1L
   if (note_shift == 1L) {
@@ -596,6 +624,20 @@ export_topline <- function(
     }
   }
 
+  # A SATA block has no Total row: the box ends at the last item row.
+  layout <- .topline_layout(
+    n_cols,
+    style,
+    title = start_row,
+    title_text = question_text,
+    note = if (note_shift == 1L) start_row + 1L else integer(0),
+    note_text = if (note_shift == 1L) base_note else character(0),
+    heading = header_row,
+    body = seq.int(data_start, length.out = length(sata_vars)),
+    n_col = if (show_n) 3L else integer(0)
+  )
+  wb <- .write_block_style(wb, sheet, layout, style)
+
   next_row <- data_start + length(sata_vars)
   # nocov start
   if (nrow(suppressed) > 0L) {
@@ -604,7 +646,7 @@ export_topline <- function(
   }
   # nocov end
 
-  list(wb = wb, next_row = next_row)
+  list(wb = wb, next_row = next_row, n_cols = n_cols)
 }
 
 #' @keywords internal
@@ -618,12 +660,13 @@ export_topline <- function(
   show_eff_n,
   decimals,
   suppressed,
-  base_notes = NULL
+  base_notes = NULL,
+  style = .build_house_style()
 ) {
   question_text <- .group_header_text(frame)
   bat_vars <- unique(frame$variable)
 
-  # Row 1: battery preface (merged, bold)
+  # Row 1: battery preface, merged across the block
   n_cols <- 1L + 1L + as.integer(show_n)
   wb <- openxlsx2::wb_add_data(
     wb,
@@ -639,12 +682,6 @@ export_topline <- function(
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
   }
-  wb <- openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = start_row, cols = 1L),
-    bold = TRUE
-  )
 
   current_row <- start_row + 1L
 
@@ -665,6 +702,18 @@ export_topline <- function(
     wb <- .write_base_note(wb, sheet, block_note, current_row, n_cols)
     current_row <- current_row + 1L
   }
+
+  # The preface and its base note stand alone: no heading row, so no box and
+  # no rule (spec 3.21.4).
+  preface <- .topline_layout(
+    n_cols,
+    style,
+    title = start_row,
+    title_text = question_text,
+    note = if (is.null(block_note)) integer(0) else start_row + 1L,
+    note_text = if (is.null(block_note)) character(0) else block_note
+  )
+  wb <- .write_block_style(wb, sheet, preface, style)
   item_notes <- if (is.null(base_notes)) {
     NULL
   } else {
@@ -689,7 +738,9 @@ export_topline <- function(
       show_eff_n,
       decimals,
       suppressed[integer(0), ], # no per-item footnote
-      item_notes
+      item_notes,
+      item_heading = TRUE,
+      style = style
     )
     wb <- result$wb
     current_row <- result$next_row + 1L
@@ -703,5 +754,47 @@ export_topline <- function(
   }
   # nocov end
 
-  list(wb = wb, next_row = next_row)
+  list(wb = wb, next_row = next_row, n_cols = n_cols)
+}
+
+# The layout record of one topline table, for .write_block_style() (spec
+# 3.21.7). Column 1 is the label column, and the widths are those of
+# .topline_widths(). A role left out has no row.
+#' @keywords internal
+#' @noRd
+.topline_layout <- function(
+  n_cols,
+  style,
+  title,
+  title_text,
+  item_heading = FALSE,
+  note = integer(0),
+  note_text = character(0),
+  heading = integer(0),
+  body = integer(0),
+  total = integer(0),
+  n_col = integer(0)
+) {
+  list(
+    kind = "topline",
+    n_cols = n_cols,
+    widths = .topline_widths(n_cols, style),
+    title = title,
+    title_text = title_text,
+    item_heading = item_heading,
+    note = note,
+    note_text = as.character(note_text),
+    heading = heading,
+    body = body,
+    total = total,
+    n_col = n_col
+  )
+}
+
+# The widths of the first `n_cols` columns of the "Topline" sheet (spec
+# 3.21.4): column A 44, then 10 for each data column.
+#' @keywords internal
+#' @noRd
+.topline_widths <- function(n_cols, style) {
+  c(style$widths$label, rep(style$widths$topline_data, n_cols - 1L))
 }

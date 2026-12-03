@@ -1699,8 +1699,9 @@
   found[["universe"]]
 }
 
-# Italic base-note row directly under a table title, merged across the
-# table's columns.
+# Base-note row directly under a table title, merged across the table's
+# columns. It writes the value and the merge; .write_block_style() sets the
+# style (spec 3.21.7).
 #' @keywords internal
 #' @noRd
 .write_base_note <- function(wb, sheet, text, row, n_cols) {
@@ -1718,12 +1719,7 @@
       dims = openxlsx2::wb_dims(rows = row, cols = 1L:n_cols)
     )
   }
-  openxlsx2::wb_add_font(
-    wb,
-    sheet = sheet,
-    dims = openxlsx2::wb_dims(rows = row, cols = 1L),
-    italic = TRUE
-  )
+  wb
 }
 
 # -- Total column + true-zero SATA cells -----------------------------------------
@@ -2135,6 +2131,18 @@
         v = "center",
         wrap = TRUE
       ),
+      # Topline sheet, spec 3.21.4. The title, base-note, heading and label
+      # cells take the crosstab elements above, and a percentage or N cell
+      # takes `estimate`.
+      item_heading = element(
+        bold = TRUE,
+        colour = colours$navy,
+        h = "left",
+        v = "center",
+        wrap = TRUE
+      ),
+      total_label = element(bold = TRUE, h = "left", v = "center", wrap = TRUE),
+      total_data = element(bold = TRUE, h = "right", v = "center", wrap = TRUE),
       # About sheet, spec 3.21.5.
       about_heading = element(
         bold = TRUE,
@@ -2148,23 +2156,28 @@
       about_term = element(bold = TRUE, h = "left", v = "top", wrap = TRUE)
     ),
     stripe = colours$stripe,
-    # The number formats of the two sample-size rows, in row order.
-    numfmts = c(unweighted = "#,##0", effective = "#,##0.0"),
-    # The rules of spec 3.21.3, and the box and heading rule of spec 3.21.5.
+    # The number formats of the two sample-size rows, in row order, then the
+    # topline N cell (spec 3.21.4).
+    numfmts = c(unweighted = "#,##0", effective = "#,##0.0", count = "#,##0"),
+    # The rules of spec 3.21.3, the rule above the topline Total row (spec
+    # 3.21.4), and the box and heading rule of spec 3.21.5.
     rules = list(
       heading = rule("medium", colours$navy),
       counts = rule("thin", colours$navy),
+      total = rule("thin", colours$navy),
       box = rule("thin", colours$box),
       edge = rule("medium", colours$navy)
     ),
     # Column widths in characters (spec 3.21.2). A data column under
-    # variance = "ci" is ci_base + ci_step * decimals (spec 3.16).
+    # variance = "ci" is ci_base + ci_step * decimals (spec 3.16). A topline
+    # data column is topline_data (spec 3.21.4).
     widths = list(
       label = 44,
       battery_response = 20,
       data = 12,
       ci_base = 15,
       ci_step = 2,
+      topline_data = 10,
       about = c(44, 90)
     ),
     # The row-height constants of spec 3.21.6: the line height per point,
@@ -2252,6 +2265,12 @@
 # An about layout holds: heading (its one row), body (its rows) and term
 # (TRUE for a body row whose column A is a glossary term).
 #
+# A topline layout holds: n_cols, widths, title and title_text, item_heading
+# (TRUE when the title row is a battery item heading), note and note_text,
+# heading, body (the response or item rows), total (the Total row, or none)
+# and n_col (the N column, or none). A layout with no heading row is a
+# battery preface: it takes no stripe, no box and no rule (spec 3.21.4).
+#
 # The style is built as one record per cell: an element, a fill, a number
 # format and four borders. The rules go on in the order of the spec tables,
 # so a later rule wins on the side it sets. Each distinct record becomes one
@@ -2263,6 +2282,8 @@
 .write_block_style <- function(wb, sheet, layout, style) {
   rows <- if (identical(layout$kind, "about")) {
     c(layout$heading, layout$body)
+  } else if (identical(layout$kind, "topline")) {
+    c(layout$title, layout$note, layout$heading, layout$body, layout$total)
   } else {
     c(
       layout$title,
@@ -2324,6 +2345,74 @@
     return(.apply_block_style(wb, sheet, cells, first, style))
   }
 
+  el <- style$elements
+  block_width <- sum(layout$widths)
+
+  if (identical(layout$kind, "topline")) {
+    # The elements of spec 3.21.4. Column 1 is the label column.
+    title_el <- if (isTRUE(layout$item_heading)) "item_heading" else "title"
+    data_cols <- all_cols[-1L]
+    mark(layout$title, all_cols, title_el)
+    mark(layout$note, all_cols, "note")
+    mark(layout$heading, 1L, "heading_label")
+    mark(layout$heading, data_cols, "heading_data")
+    mark(layout$body, 1L, "label")
+    mark(layout$body, data_cols, "estimate")
+    mark(layout$total, 1L, "total_label")
+    mark(layout$total, data_cols, "total_data")
+    set(
+      "numfmt",
+      c(layout$body, layout$total),
+      layout$n_col,
+      style$numfmts[["count"]]
+    )
+    striped <- layout$body[seq_along(layout$body) %% 2L == 0L]
+    set("fill", striped, all_cols, style$stripe)
+
+    # The rules, in the order of spec 3.21.4. A battery preface has no
+    # heading row, and stands alone with no box and no rule.
+    if (length(layout$heading) > 0L) {
+      table_last <- max(c(layout$body, layout$total))
+      boxed <- seq.int(layout$title, table_last)
+      border("bottom", layout$heading, all_cols, style$rules$heading)
+      border("top", layout$total, all_cols, style$rules$total)
+      border("top", layout$title, all_cols, style$rules$box)
+      border("bottom", table_last, all_cols, style$rules$box)
+      border("left", boxed, 1L, style$rules$box)
+      border("right", boxed, n_cols, style$rules$box)
+      border(
+        "left",
+        seq.int(layout$heading, table_last),
+        2L,
+        style$rules$edge
+      )
+    }
+
+    wb <- .apply_block_style(wb, sheet, cells, first, style)
+
+    # The computed rows of spec 3.21.6: the title or item heading, and the
+    # base note. No other topline row stores a height.
+    heights <- c(
+      .build_row_height(
+        layout$title_text,
+        block_width,
+        el[[title_el]]$size,
+        el[[title_el]]$bold
+      ),
+      vapply(
+        layout$note_text,
+        function(text) .build_row_height(text, block_width, el$note$size),
+        numeric(1L)
+      )
+    )
+    return(openxlsx2::wb_set_row_heights(
+      wb,
+      sheet = sheet,
+      rows = c(layout$title, layout$note),
+      heights = unname(heights)
+    ))
+  }
+
   label_cols <- seq_len(layout$label_cols)
   data_cols <- setdiff(all_cols, label_cols)
   bottom_counts <- identical(layout$sample_size_display, "bottom")
@@ -2380,8 +2469,6 @@
   wb <- .apply_block_style(wb, sheet, cells, first, style)
 
   # The row heights of spec 3.21.6: the computed rows, then the fixed rows.
-  el <- style$elements
-  block_width <- sum(layout$widths)
   heights <- c(
     stats::setNames(
       .build_row_height(
