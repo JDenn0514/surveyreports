@@ -2,12 +2,18 @@
 # Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
 on:
   push:
-    branches: [main, master]
+    branches: [main, develop]
   pull_request:
 
 name: R-CMD-check.yaml
 
 permissions: read-all
+
+# A new push to a PR cancels the older run on that PR. This keeps old runs
+# from holding macOS runners. Pushes to main and develop always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   R-CMD-check:
@@ -24,6 +30,11 @@ jobs:
           - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1'}
+        # GitHub has few hosted macOS arm64 runners. A job that waits 15
+        # minutes for one is cancelled. macOS runs on pushes to main and
+        # develop only, not on each PR push.
+        exclude:
+          - config: ${{ github.event_name == 'pull_request' && fromJSON('{"os":"macos-latest","r":"release"}') || fromJSON('{"os":"none"}') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
