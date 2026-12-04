@@ -467,7 +467,7 @@ export_crosstab <- function(
   style <- .build_house_style()
   sheet_name <- "Crosstab"
   if (layout == "stacked") {
-    wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
+    wb <- wb$add_worksheet(sheet = sheet_name, grid_lines = FALSE)
   }
   current_row <- 1L
   groups_done <- character(0)
@@ -518,7 +518,7 @@ export_crosstab <- function(
 
     if (layout == "per_question") {
       sheet_name <- .unique_sheet_name(wb, block_vars[[1L]])
-      wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
+      wb <- wb$add_worksheet(sheet = sheet_name, grid_lines = FALSE)
       current_row <- 1L
       sheet_cols <- 0L
       sheet_battery <- is_battery
@@ -600,7 +600,7 @@ export_crosstab <- function(
     )
   }
 
-  openxlsx2::wb_save(wb, file_name)
+  .save_workbook(wb, file_name)
   invisible(file_name)
 }
 
@@ -969,16 +969,14 @@ export_crosstab <- function(
 #' @keywords internal
 #' @noRd
 .write_question_title <- function(wb, sheet, question_text, start_row, n_cols) {
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = question_text,
     start_row = start_row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
@@ -1001,31 +999,24 @@ export_crosstab <- function(
   col_groups,
   label_cols
 ) {
-  for (k in seq_along(label_cols)) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = label_cols[[k]],
-      start_row = header_row,
-      start_col = k
-    )
-  }
+  # The heading row is one run of cells: the label headings, then every
+  # level of every column group.
+  headings <- c(label_cols, unlist(lapply(col_groups, function(cg) cg$levels)))
+  wb <- .write_cells(wb, sheet, matrix(headings, nrow = 1L), header_row)
 
   current_col <- length(label_cols) + 1L
   for (cg in col_groups) {
     span_start <- current_col
     span_end <- span_start + length(cg$levels) - 1L
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = cg$spanner,
       start_row = spanner_row,
       start_col = span_start
     )
     if (span_end > span_start) {
-      wb <- openxlsx2::wb_merge_cells(
-        wb,
+      wb <- wb$merge_cells(
         sheet = sheet,
         dims = openxlsx2::wb_dims(
           rows = spanner_row,
@@ -1033,17 +1024,7 @@ export_crosstab <- function(
         )
       )
     }
-
-    for (k in seq_along(cg$levels)) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
-        sheet = sheet,
-        x = cg$levels[[k]],
-        start_row = header_row,
-        start_col = current_col
-      )
-      current_col <- current_col + 1L
-    }
+    current_col <- span_end + 1L
   }
 
   wb
@@ -1121,8 +1102,7 @@ export_crosstab <- function(
   data_width,
   style
 ) {
-  openxlsx2::wb_set_col_widths(
-    wb,
+  wb$set_col_widths(
     sheet = sheet,
     cols = seq_len(n_cols),
     widths = .sheet_col_widths(n_cols, has_battery, layout, data_width, style)
@@ -1206,8 +1186,7 @@ export_crosstab <- function(
   # starts at row 1 on every sheet, so a later block on the stacked sheet
   # sets none.
   if (start_row == 1L && sample_size_display != "bottom") {
-    wb <- openxlsx2::wb_freeze_pane(
-      wb,
+    wb <- wb$freeze_pane(
       sheet = sheet,
       first_active_row = row,
       first_active_col = freeze_cols + 1L
@@ -1284,16 +1263,14 @@ export_crosstab <- function(
 
   withheld_rows <- row + seq_along(withheld_lines) - 1L
   for (k in seq_along(withheld_lines)) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = withheld_lines[[k]],
       start_row = withheld_rows[[k]],
       start_col = 1L
     )
     if (n_cols > 1L) {
-      wb <- openxlsx2::wb_merge_cells(
-        wb,
+      wb <- wb$merge_cells(
         sheet = sheet,
         dims = openxlsx2::wb_dims(rows = withheld_rows[[k]], cols = 1:n_cols)
       )
@@ -1380,38 +1357,35 @@ export_crosstab <- function(
   step <- .rows_per_estimate(variance, variance_display)
   data_start <- pre$next_row
   est_rows <- data_start + (seq_along(values) - 1L) * step
+  cells <- list()
   for (j in seq_along(values)) {
     val <- values[[j]]
     row_num <- est_rows[[j]]
 
     # Row label
-    wb <- openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = val,
-      start_row = row_num,
-      start_col = 1L
-    )
+    cells[[length(cells) + 1L]] <- list(row = row_num, col = 1L, text = val)
 
     current_col <- 2L
     for (cg in col_groups) {
       for (level in cg$levels) {
         col_rows <- .cell_rows(frame, cg, level)
         own <- .cell_rows(frame, cg, level, val = val)
-        wb <- .write_estimate_cell(
-          wb,
-          sheet,
-          row_num,
-          current_col,
-          .fmt_pct_cell(col_rows, own, decimals),
-          .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-          variance_display,
-          style
+        cells[[length(cells) + 1L]] <- list(
+          row = row_num,
+          col = current_col,
+          text = .fmt_pct_cell(col_rows, own, decimals),
+          variance = .fmt_variance(
+            own,
+            variance,
+            decimals,
+            .col_has_rows(col_rows)
+          )
         )
         current_col <- current_col + 1L
       }
     }
   }
+  wb <- .write_block_cells(wb, sheet, cells, variance_display, style)
 
   foot <- .render_block_footer(
     wb,
@@ -1486,18 +1460,17 @@ export_crosstab <- function(
   step <- .rows_per_estimate(variance, variance_display)
   data_start <- pre$next_row
   est_rows <- data_start + (seq_along(sata_vars) - 1L) * step
+  cells <- list()
   for (j in seq_along(sata_vars)) {
     var <- sata_vars[[j]]
     row_num <- est_rows[[j]]
 
     item_label <- frame$var_label[frame$variable == var][[1L]]
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = item_label,
-      start_row = row_num,
-      start_col = 1L
+    cells[[length(cells) + 1L]] <- list(
+      row = row_num,
+      col = 1L,
+      text = item_label
     )
 
     current_col <- 2L
@@ -1505,20 +1478,22 @@ export_crosstab <- function(
       for (level in cg$levels) {
         col_rows <- .cell_rows(frame, cg, level, var = var)
         own <- col_rows[which(col_rows$sata_chosen), , drop = FALSE]
-        wb <- .write_estimate_cell(
-          wb,
-          sheet,
-          row_num,
-          current_col,
-          .fmt_pct_cell(col_rows, own, decimals),
-          .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-          variance_display,
-          style
+        cells[[length(cells) + 1L]] <- list(
+          row = row_num,
+          col = current_col,
+          text = .fmt_pct_cell(col_rows, own, decimals),
+          variance = .fmt_variance(
+            own,
+            variance,
+            decimals,
+            .col_has_rows(col_rows)
+          )
         )
         current_col <- current_col + 1L
       }
     }
   }
+  wb <- .write_block_cells(wb, sheet, cells, variance_display, style)
 
   foot <- .render_block_footer(
     wb,
@@ -1595,6 +1570,7 @@ export_crosstab <- function(
   stripes <- integer(0)
   item_rows <- integer(0)
   current_row <- pre$next_row
+  cells <- list()
   for (k in seq_along(bat_vars)) {
     var <- bat_vars[[k]]
     var_frame <- frame[frame$variable == var, ]
@@ -1605,22 +1581,18 @@ export_crosstab <- function(
     values <- unique(total_sub$value)
 
     # Item label once, on its first value row
-    wb <- openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = item_label,
-      start_row = current_row,
-      start_col = 1L
+    cells[[length(cells) + 1L]] <- list(
+      row = current_row,
+      col = 1L,
+      text = item_label
     )
     item_rows <- c(item_rows, current_row)
 
     for (val in values) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
-        sheet = sheet,
-        x = val,
-        start_row = current_row,
-        start_col = 2L
+      cells[[length(cells) + 1L]] <- list(
+        row = current_row,
+        col = 2L,
+        text = val
       )
 
       current_col <- 3L
@@ -1628,15 +1600,16 @@ export_crosstab <- function(
         for (level in cg$levels) {
           col_rows <- .cell_rows(frame, cg, level, var = var)
           own <- .cell_rows(frame, cg, level, val = val, var = var)
-          wb <- .write_estimate_cell(
-            wb,
-            sheet,
-            current_row,
-            current_col,
-            .fmt_pct_cell(col_rows, own, decimals),
-            .fmt_variance(own, variance, decimals, .col_has_rows(col_rows)),
-            variance_display,
-            style
+          cells[[length(cells) + 1L]] <- list(
+            row = current_row,
+            col = current_col,
+            text = .fmt_pct_cell(col_rows, own, decimals),
+            variance = .fmt_variance(
+              own,
+              variance,
+              decimals,
+              .col_has_rows(col_rows)
+            )
           )
           current_col <- current_col + 1L
         }
@@ -1647,6 +1620,7 @@ export_crosstab <- function(
       current_row <- current_row + step
     }
   }
+  wb <- .write_block_cells(wb, sheet, cells, variance_display, style)
 
   foot <- .render_block_footer(
     wb,
@@ -1729,53 +1703,57 @@ export_crosstab <- function(
   if (!is.null(variance) && variance_display == "row") 2L else 1L
 }
 
-# Writes one estimate cell and its variance string (spec 3.12).
-# - An empty `variance_text` writes the estimate alone, as plain text. That
-#   is every cell under variance = NULL, a `-` cell, and a 0% cell with no row
-#   of its own. Under "row" its variance-row cell stays blank.
+# Writes the label and estimate cells of one block's data rows (spec 3.12).
+# `cells` is a list with one element per cell: list(row = , col = , text = ,
+# variance = ). A label cell has no `variance`. The plain cells go to
+# .write_cells() together, so the block takes a few wb$add_data() calls, not
+# one per cell.
+# - An empty `variance` writes the estimate alone, as plain text. That is
+#   every cell under variance = NULL, a `-` cell, and a 0% cell with no row of
+#   its own. Under "row" its variance-row cell stays blank.
 # - Under "cell" the cell holds rich text in two runs (spec 3.21.3): the
 #   estimate in the estimate font, then a line break and the variance string
 #   in the interval font. Both fonts come from `style`, .build_house_style().
+#   A rich cell takes its own call.
 # - Under "row" the estimate goes in `row` and the variance string in the
 #   same column of the row below.
 # The cell style, the wrap and the row height are set by .write_block_style().
 #' @keywords internal
 #' @noRd
-.write_estimate_cell <- function(
+.write_block_cells <- function(
   wb,
   sheet,
-  row,
-  col,
-  estimate,
-  variance_text,
+  cells,
   variance_display,
   style = .build_house_style()
 ) {
-  if (!nzchar(variance_text)) {
-    return(openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = estimate,
-      start_row = row,
-      start_col = col
-    ))
+  row <- vapply(cells, function(cl) as.integer(cl$row), integer(1L))
+  col <- vapply(cells, function(cl) as.integer(cl$col), integer(1L))
+  text <- vapply(cells, function(cl) as.character(cl$text), character(1L))
+  variance <- vapply(
+    cells,
+    function(cl) if (is.null(cl$variance)) "" else cl$variance,
+    character(1L)
+  )
+  is_rich <- nzchar(variance) & variance_display == "cell"
+  is_below <- nzchar(variance) & variance_display == "row"
+
+  # The plain cells: every cell but a rich one, and the variance strings
+  # under "row" one row below their estimate.
+  plain_row <- c(row[!is_rich], row[is_below] + 1L)
+  plain_col <- c(col[!is_rich], col[is_below])
+  plain_text <- c(text[!is_rich], variance[is_below])
+  if (length(plain_row) > 0L) {
+    first_row <- min(plain_row)
+    idx <- cbind(plain_row - first_row + 1L, plain_col)
+    n_rows <- max(idx[, 1L])
+    grid <- matrix(NA_character_, n_rows, max(plain_col))
+    keep <- matrix(FALSE, n_rows, max(plain_col))
+    grid[idx] <- plain_text
+    keep[idx] <- TRUE
+    wb <- .write_cells(wb, sheet, grid, first_row, 1L, keep)
   }
-  if (variance_display == "row") {
-    wb <- openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = estimate,
-      start_row = row,
-      start_col = col
-    )
-    return(openxlsx2::wb_add_data(
-      wb,
-      sheet = sheet,
-      x = variance_text,
-      start_row = row + 1L,
-      start_col = col
-    ))
-  }
+
   run <- function(text, el) {
     openxlsx2::fmt_txt(
       text,
@@ -1784,15 +1762,17 @@ export_crosstab <- function(
       color = openxlsx2::wb_color(hex = el$colour)
     )
   }
-  rich <- run(estimate, style$elements$estimate) +
-    run(paste0("\n", variance_text), style$elements$interval)
-  openxlsx2::wb_add_data(
-    wb,
-    sheet = sheet,
-    x = rich,
-    start_row = row,
-    start_col = col
-  )
+  for (k in which(is_rich)) {
+    rich <- run(text[[k]], style$elements$estimate) +
+      run(paste0("\n", variance[[k]]), style$elements$interval)
+    wb <- wb$add_data(
+      sheet = sheet,
+      x = rich,
+      start_row = row[[k]],
+      start_col = col[[k]]
+    )
+  }
+  wb
 }
 
 # The legend row of every block (spec 3.12), or NULL under variance = NULL.

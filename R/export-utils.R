@@ -1301,6 +1301,28 @@
   invisible(NULL)
 }
 
+# -- Workbook saver ------------------------------------------------------------
+
+# Saves the workbook that both export functions build. On Windows,
+# openxlsx2 zips the file with utils::zip(), which starts an external
+# zip.exe on every save. When the zip package is installed, the two options
+# below make openxlsx2 use zip::zip() in the R process. The XML inside the
+# file is the same either way. The options are set for this save only.
+#' @keywords internal
+#' @noRd
+.save_workbook <- function(wb, file_name) {
+  if (.zip_available()) {
+    old <- options(openxlsx2.no_utils_zip = TRUE, openxlsx2.no_bsdtar = TRUE)
+    on.exit(options(old), add = TRUE)
+  }
+  wb$save(file = file_name)
+  invisible(file_name)
+}
+
+# TRUE when the zip package is installed. A function of its own, so a test
+# can mock it.
+.zip_available <- function() requireNamespace("zip", quietly = TRUE)
+
 # -- Workbook builder ----------------------------------------------------------
 
 # The workbook both export functions write into (spec 2.3). It adds the
@@ -1325,8 +1347,7 @@
   # The base font of spec 3.21.2. openxlsx2 ties the first font entry to the
   # theme's minor scheme, and Excel then shows the theme font in place of
   # the named one, so the scheme element is removed (gap 20).
-  wb <- openxlsx2::wb_set_base_font(
-    wb,
+  wb <- wb$set_base_font(
     font_size = style$size,
     font_color = openxlsx2::wb_color(hex = style$colours$black),
     font_name = style$font
@@ -1337,7 +1358,7 @@
     wb$styles_mgr$styles$fonts[[1L]],
     fixed = TRUE
   )
-  wb <- openxlsx2::wb_add_worksheet(wb, "About", grid_lines = FALSE)
+  wb <- wb$add_worksheet(sheet = "About", grid_lines = FALSE)
   .write_cover_sheet(
     wb,
     design,
@@ -1559,8 +1580,7 @@
     rows <- rbind(rows, blocks[[k]])
   }
 
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = rows[, c("A", "B")],
     start_row = 1L,
@@ -1569,8 +1589,7 @@
     na.strings = NULL
   )
   style <- .build_house_style()
-  wb <- openxlsx2::wb_set_col_widths(
-    wb,
+  wb <- wb$set_col_widths(
     sheet = sheet,
     cols = 1:2,
     widths = style$widths$about
@@ -1622,8 +1641,7 @@
       row$raw_n,
       format(row$threshold, scientific = FALSE, trim = TRUE)
     )
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = text,
       start_row = start_row + i - 1L,
@@ -1705,16 +1723,14 @@
 #' @keywords internal
 #' @noRd
 .write_base_note <- function(wb, sheet, text, row, n_cols) {
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = text,
     start_row = row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = row, cols = 1L:n_cols)
     )
@@ -1947,6 +1963,58 @@
   )
 }
 
+# -- Plain cells ---------------------------------------------------------------
+
+# Writes a rectangle of plain cell values with few wb$add_data() calls, so a
+# block does not pay one call per cell. `x` is a data frame or a matrix whose
+# cell [i, j] goes to sheet row start_row + i - 1 and column start_col + j - 1.
+# `keep` is a logical matrix of the same shape: a FALSE cell is not written,
+# so it stays as it was. NULL keeps every cell.
+# - Each run of adjacent columns that are kept in every row is one call.
+# - Each other run of adjacent kept cells in one row is one call.
+# A batched value is written as the same cell as a value written on its own,
+# so the sheet XML does not change. The values are written as data, with
+# col_names = FALSE. Returns wb.
+#' @keywords internal
+#' @noRd
+.write_cells <- function(wb, sheet, x, start_row, start_col = 1L, keep = NULL) {
+  x <- as.data.frame(x, stringsAsFactors = FALSE)
+  if (nrow(x) == 0L || ncol(x) == 0L) {
+    return(wb)
+  }
+  if (is.null(keep)) {
+    keep <- matrix(TRUE, nrow(x), ncol(x))
+  }
+
+  # The index runs of the TRUE values of a logical vector.
+  runs <- function(v) {
+    r <- rle(v)
+    ends <- cumsum(r$lengths)
+    starts <- ends - r$lengths + 1L
+    lapply(which(r$values), function(k) seq.int(starts[[k]], ends[[k]]))
+  }
+  put <- function(wb, rows, cols) {
+    wb$add_data(
+      sheet = sheet,
+      x = x[rows, cols, drop = FALSE],
+      start_row = start_row + rows[[1L]] - 1L,
+      start_col = start_col + cols[[1L]] - 1L,
+      col_names = FALSE
+    )
+  }
+
+  full <- colSums(!keep) == 0L
+  for (cols in runs(full)) {
+    wb <- put(wb, seq_len(nrow(x)), cols)
+  }
+  for (i in seq_len(nrow(x))) {
+    for (cols in runs(keep[i, ] & !full)) {
+      wb <- put(wb, i, cols)
+    }
+  }
+  wb
+}
+
 # -- Sample-size rows ----------------------------------------------------------
 # .write_sample_size_rows() has one call-site file, R/export-crosstab.R, but
 # sits here because the spec places it with the shared helpers (spec 2.1).
@@ -1979,8 +2047,7 @@
 
   row <- start_row
   for (r in rows) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = r$label,
       start_row = row,
@@ -1988,8 +2055,7 @@
       col_names = FALSE
     )
     if (length(r$values) > 0L) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = as.data.frame(matrix(r$values, nrow = 1L)),
         start_row = row,
@@ -2405,8 +2471,7 @@
         numeric(1L)
       )
     )
-    return(openxlsx2::wb_set_row_heights(
-      wb,
+    return(wb$set_row_heights(
       sheet = sheet,
       rows = c(layout$title, layout$note),
       heights = unname(heights)
@@ -2514,8 +2579,7 @@
   )
   fixed <- c(layout$heading, if (isTRUE(layout$interval)) layout$response)
   heights[as.character(fixed)] <- style$heights$fixed
-  openxlsx2::wb_set_row_heights(
-    wb,
+  wb$set_row_heights(
     sheet = sheet,
     rows = as.integer(names(heights)),
     heights = unname(heights)
@@ -2545,8 +2609,7 @@
     hit <- which(styled & signature == sig)[[1L]]
     record <- lapply(cells, function(m) as.vector(m)[[hit]])
     id <- .register_cell_style(wb, record, sig, style)
-    wb <- openxlsx2::wb_set_cell_style(
-      wb,
+    wb <- wb$set_cell_style(
       sheet = sheet,
       dims = paste(refs[styled & signature == sig], collapse = ","),
       style = id
