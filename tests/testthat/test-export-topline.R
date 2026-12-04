@@ -77,6 +77,52 @@ test_that("export_topline() creates a non-empty .xlsx file for all 4 design type
   }
 })
 
+# .save_workbook() takes one of two routes: zip::zip() when the zip package
+# is installed, and the openxlsx2 default when it is not. The design type
+# cannot change the route, so these blocks run on taylor alone.
+test_that("export_topline() writes a readable file when zip::zip() saves it", {
+  skip_if_not_installed("surveycore")
+  skip_if_not_installed("zip")
+  testthat::local_mocked_bindings(.zip_available = function() TRUE)
+  withr::local_options(
+    openxlsx2.no_utils_zip = "before",
+    openxlsx2.no_bsdtar = "before"
+  )
+  d <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(d)) {
+    result <- topline_quiet(cover_design(d[[nm]]), vars = q1, file_name = out)
+
+    expect_identical(result, out, label = paste0(nm, ": return file_name"))
+    wb <- openxlsx2::wb_load(out)
+    expect_true("Topline" %in% wb$sheet_names, label = paste0(nm, ": sheet"))
+    expect_identical(getOption("openxlsx2.no_utils_zip"), "before")
+    expect_identical(getOption("openxlsx2.no_bsdtar"), "before")
+  }
+})
+
+test_that("export_topline() writes a readable file when zip is not installed", {
+  skip_if_not_installed("surveycore")
+  testthat::local_mocked_bindings(.zip_available = function() FALSE)
+  withr::local_options(
+    openxlsx2.no_utils_zip = "before",
+    openxlsx2.no_bsdtar = "before"
+  )
+  d <- make_all_designs(seed = 42)["taylor"]
+  out <- withr::local_tempfile(fileext = ".xlsx")
+
+  for (nm in names(d)) {
+    result <- topline_quiet(cover_design(d[[nm]]), vars = q1, file_name = out)
+
+    expect_identical(result, out, label = paste0(nm, ": return file_name"))
+    wb <- openxlsx2::wb_load(out)
+    expect_true("Topline" %in% wb$sheet_names, label = paste0(nm, ": sheet"))
+    expect_identical(getOption("openxlsx2.no_utils_zip"), "before")
+    expect_identical(getOption("openxlsx2.no_bsdtar"), "before")
+  }
+})
+
 # 2. Multiple variables -----------------------------------------------------------
 
 test_that("export_topline() includes all variable names in the workbook for multiple vars", {

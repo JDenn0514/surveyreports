@@ -251,7 +251,7 @@ export_topline <- function(
   # interval, so the glossary carries no `Confidence intervals` entry (spec
   # 2.3, gap 19). `variance` still reaches get_freqs() above.
   wb <- .build_workbook(design, decimals = decimals)
-  wb <- openxlsx2::wb_add_worksheet(wb, "Topline", grid_lines = FALSE)
+  wb <- wb$add_worksheet(sheet = "Topline", grid_lines = FALSE)
   style <- .build_house_style()
 
   # Render loop. `n_cols` is the widest block, which sets the widths below.
@@ -329,14 +329,13 @@ export_topline <- function(
 
   # The topline widths, set once for the sheet (spec 3.21.4): column A 44,
   # every data column 10. The sheet has no freeze pane.
-  wb <- openxlsx2::wb_set_col_widths(
-    wb,
+  wb <- wb$set_col_widths(
     sheet = "Topline",
     cols = seq_len(n_cols),
     widths = .topline_widths(n_cols, style)
   )
 
-  openxlsx2::wb_save(wb, file_name)
+  .save_workbook(wb, file_name)
   invisible(file_name)
 }
 
@@ -386,16 +385,14 @@ export_topline <- function(
   }
 
   # Row 1: question text, merged across the block
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = question_text,
     start_row = start_row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
@@ -410,8 +407,7 @@ export_topline <- function(
 
   # Column headers
   header_row <- start_row + note_shift + 1L
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = "Response",
     start_row = header_row,
@@ -437,8 +433,7 @@ export_topline <- function(
         )
       }
 
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = header_txt,
         start_row = header_row,
@@ -459,16 +454,14 @@ export_topline <- function(
       "%"
     }
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = pct_header,
       start_row = header_row,
       start_col = 2L
     )
     if (show_n) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = "N",
         start_row = header_row,
@@ -484,8 +477,7 @@ export_topline <- function(
     val <- values[[j]]
     row_num <- data_start + j - 1L
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = val,
       start_row = row_num,
@@ -506,8 +498,7 @@ export_topline <- function(
         } else {
           NA_real_
         }
-        wb <- openxlsx2::wb_add_data(
-          wb,
+        wb <- wb$add_data(
           sheet = sheet,
           x = pct_val,
           start_row = row_num,
@@ -521,8 +512,7 @@ export_topline <- function(
       } else {
         NA_real_
       }
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = pct_val,
         start_row = row_num,
@@ -530,8 +520,7 @@ export_topline <- function(
       )
       if (show_n) {
         n_val <- if (nrow(pct_row) > 0L) pct_row$n[[1L]] else NA_integer_
-        wb <- openxlsx2::wb_add_data(
-          wb,
+        wb <- wb$add_data(
           sheet = sheet,
           x = n_val,
           start_row = row_num,
@@ -543,8 +532,7 @@ export_topline <- function(
 
   # Total row
   total_row_num <- data_start + length(values)
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = "Total",
     start_row = total_row_num,
@@ -552,8 +540,7 @@ export_topline <- function(
   )
   if (has_waves) {
     for (i in seq_along(sub_labels)) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = "100%",
         start_row = total_row_num,
@@ -561,8 +548,7 @@ export_topline <- function(
       )
     }
   } else {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = "100%",
       start_row = total_row_num,
@@ -570,8 +556,7 @@ export_topline <- function(
     )
     if (show_n) {
       total_n <- sum(total_rows$n[!duplicated(total_rows$value)], na.rm = TRUE)
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = total_n,
         start_row = total_row_num,
@@ -627,16 +612,14 @@ export_topline <- function(
   n_cols <- 1L + 1L + as.integer(show_n)
 
   # Row 1: question preface, merged across the block
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = question_text,
     start_row = start_row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
@@ -651,23 +634,20 @@ export_topline <- function(
 
   # Column headers
   header_row <- start_row + note_shift + 1L
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = "Item",
     start_row = header_row,
     start_col = 1L
   )
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = "%",
     start_row = header_row,
     start_col = 2L
   )
   if (show_n) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = "N",
       start_row = header_row,
@@ -691,15 +671,13 @@ export_topline <- function(
       decimals
     )
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = item_label,
       start_row = row_num,
       start_col = 1L
     )
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = pct_val,
       start_row = row_num,
@@ -707,8 +685,7 @@ export_topline <- function(
     )
     if (show_n) {
       n_val <- .sata_n_cell(frame, var)
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = n_val,
         start_row = row_num,
@@ -761,16 +738,14 @@ export_topline <- function(
 
   # Row 1: battery preface, merged across the block
   n_cols <- 1L + 1L + as.integer(show_n)
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = question_text,
     start_row = start_row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )

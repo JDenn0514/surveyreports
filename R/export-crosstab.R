@@ -467,7 +467,7 @@ export_crosstab <- function(
   style <- .build_house_style()
   sheet_name <- "Crosstab"
   if (layout == "stacked") {
-    wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
+    wb <- wb$add_worksheet(sheet = sheet_name, grid_lines = FALSE)
   }
   current_row <- 1L
   groups_done <- character(0)
@@ -518,7 +518,7 @@ export_crosstab <- function(
 
     if (layout == "per_question") {
       sheet_name <- .unique_sheet_name(wb, block_vars[[1L]])
-      wb <- openxlsx2::wb_add_worksheet(wb, sheet_name, grid_lines = FALSE)
+      wb <- wb$add_worksheet(sheet = sheet_name, grid_lines = FALSE)
       current_row <- 1L
       sheet_cols <- 0L
       sheet_battery <- is_battery
@@ -600,7 +600,7 @@ export_crosstab <- function(
     )
   }
 
-  openxlsx2::wb_save(wb, file_name)
+  .save_workbook(wb, file_name)
   invisible(file_name)
 }
 
@@ -969,16 +969,14 @@ export_crosstab <- function(
 #' @keywords internal
 #' @noRd
 .write_question_title <- function(wb, sheet, question_text, start_row, n_cols) {
-  wb <- openxlsx2::wb_add_data(
-    wb,
+  wb <- wb$add_data(
     sheet = sheet,
     x = question_text,
     start_row = start_row,
     start_col = 1L
   )
   if (n_cols > 1L) {
-    wb <- openxlsx2::wb_merge_cells(
-      wb,
+    wb <- wb$merge_cells(
       sheet = sheet,
       dims = openxlsx2::wb_dims(rows = start_row, cols = 1L:n_cols)
     )
@@ -1002,8 +1000,7 @@ export_crosstab <- function(
   label_cols
 ) {
   for (k in seq_along(label_cols)) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = label_cols[[k]],
       start_row = header_row,
@@ -1016,16 +1013,14 @@ export_crosstab <- function(
     span_start <- current_col
     span_end <- span_start + length(cg$levels) - 1L
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = cg$spanner,
       start_row = spanner_row,
       start_col = span_start
     )
     if (span_end > span_start) {
-      wb <- openxlsx2::wb_merge_cells(
-        wb,
+      wb <- wb$merge_cells(
         sheet = sheet,
         dims = openxlsx2::wb_dims(
           rows = spanner_row,
@@ -1035,8 +1030,7 @@ export_crosstab <- function(
     }
 
     for (k in seq_along(cg$levels)) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = cg$levels[[k]],
         start_row = header_row,
@@ -1121,8 +1115,7 @@ export_crosstab <- function(
   data_width,
   style
 ) {
-  openxlsx2::wb_set_col_widths(
-    wb,
+  wb$set_col_widths(
     sheet = sheet,
     cols = seq_len(n_cols),
     widths = .sheet_col_widths(n_cols, has_battery, layout, data_width, style)
@@ -1206,8 +1199,7 @@ export_crosstab <- function(
   # starts at row 1 on every sheet, so a later block on the stacked sheet
   # sets none.
   if (start_row == 1L && sample_size_display != "bottom") {
-    wb <- openxlsx2::wb_freeze_pane(
-      wb,
+    wb <- wb$freeze_pane(
       sheet = sheet,
       first_active_row = row,
       first_active_col = freeze_cols + 1L
@@ -1284,16 +1276,14 @@ export_crosstab <- function(
 
   withheld_rows <- row + seq_along(withheld_lines) - 1L
   for (k in seq_along(withheld_lines)) {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = withheld_lines[[k]],
       start_row = withheld_rows[[k]],
       start_col = 1L
     )
     if (n_cols > 1L) {
-      wb <- openxlsx2::wb_merge_cells(
-        wb,
+      wb <- wb$merge_cells(
         sheet = sheet,
         dims = openxlsx2::wb_dims(rows = withheld_rows[[k]], cols = 1:n_cols)
       )
@@ -1385,8 +1375,7 @@ export_crosstab <- function(
     row_num <- est_rows[[j]]
 
     # Row label
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = val,
       start_row = row_num,
@@ -1492,8 +1481,7 @@ export_crosstab <- function(
 
     item_label <- frame$var_label[frame$variable == var][[1L]]
 
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = item_label,
       start_row = row_num,
@@ -1605,8 +1593,7 @@ export_crosstab <- function(
     values <- unique(total_sub$value)
 
     # Item label once, on its first value row
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = item_label,
       start_row = current_row,
@@ -1615,8 +1602,7 @@ export_crosstab <- function(
     item_rows <- c(item_rows, current_row)
 
     for (val in values) {
-      wb <- openxlsx2::wb_add_data(
-        wb,
+      wb <- wb$add_data(
         sheet = sheet,
         x = val,
         start_row = current_row,
@@ -1752,8 +1738,7 @@ export_crosstab <- function(
   style = .build_house_style()
 ) {
   if (!nzchar(variance_text)) {
-    return(openxlsx2::wb_add_data(
-      wb,
+    return(wb$add_data(
       sheet = sheet,
       x = estimate,
       start_row = row,
@@ -1761,15 +1746,13 @@ export_crosstab <- function(
     ))
   }
   if (variance_display == "row") {
-    wb <- openxlsx2::wb_add_data(
-      wb,
+    wb <- wb$add_data(
       sheet = sheet,
       x = estimate,
       start_row = row,
       start_col = col
     )
-    return(openxlsx2::wb_add_data(
-      wb,
+    return(wb$add_data(
       sheet = sheet,
       x = variance_text,
       start_row = row + 1L,
@@ -1786,8 +1769,7 @@ export_crosstab <- function(
   }
   rich <- run(estimate, style$elements$estimate) +
     run(paste0("\n", variance_text), style$elements$interval)
-  openxlsx2::wb_add_data(
-    wb,
+  wb$add_data(
     sheet = sheet,
     x = rich,
     start_row = row,
