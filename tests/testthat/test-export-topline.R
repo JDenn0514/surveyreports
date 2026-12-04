@@ -123,6 +123,20 @@ test_that("export_topline() writes a readable file when zip is not installed", {
   }
 })
 
+# No public call reaches .write_cells() with an empty grid, so this block
+# calls it directly.
+test_that(".write_cells() writes nothing for a grid with no rows or columns", {
+  wb <- openxlsx2::wb_workbook()$add_worksheet(sheet = "S")
+  before <- wb$worksheets[[1L]]$sheet_data$cc
+
+  for (x in list(data.frame(a = character(0)), data.frame())) {
+    result <- surveyreports:::.write_cells(wb, "S", x, start_row = 1L)
+
+    expect_true(inherits(result, "wbWorkbook"))
+    expect_identical(result$worksheets[[1L]]$sheet_data$cc, before)
+  }
+})
+
 # 2. Multiple variables -----------------------------------------------------------
 
 test_that("export_topline() includes all variable names in the workbook for multiple vars", {

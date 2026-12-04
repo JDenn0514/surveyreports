@@ -407,39 +407,28 @@ export_topline <- function(
 
   # Column headers
   header_row <- start_row + note_shift + 1L
-  wb <- wb$add_data(
-    sheet = sheet,
-    x = "Response",
-    start_row = header_row,
-    start_col = 1L
-  )
 
   if (has_waves) {
-    for (i in seq_along(sub_labels)) {
-      label <- sub_labels[[i]]
-      data_col <- 1L + i
-
-      if (label == "Total") {
-        # The pooled Total has no effective N, so the heading never carries
-        # one (spec 2.3, spec 4.2).
-        header_txt <- "Total"
-      } else {
+    header_txt <- vapply(
+      sub_labels,
+      function(label) {
+        if (label == "Total") {
+          # The pooled Total has no effective N, so the heading never carries
+          # one (spec 2.3, spec 4.2).
+          return("Total")
+        }
         wave_n <- sum(frame$n[frame$subgroup_label == label], na.rm = TRUE)
-        header_txt <- paste0(
+        paste0(
           label,
           "\n(n=",
           formatC(wave_n, format = "d", big.mark = ","),
           ")"
         )
-      }
-
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = header_txt,
-        start_row = header_row,
-        start_col = data_col
-      )
-    }
+      },
+      character(1L),
+      USE.NAMES = FALSE
+    )
+    header_txt <- c("Response", header_txt)
   } else {
     # Under show_eff_n, .build_freq_frame() puts the full design's effective N
     # from .resolve_eff_n() on every "total" row, so the value is never NA.
@@ -454,116 +443,63 @@ export_topline <- function(
       "%"
     }
 
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = pct_header,
-      start_row = header_row,
-      start_col = 2L
-    )
-    if (show_n) {
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = "N",
-        start_row = header_row,
-        start_col = 3L
-      )
-    }
+    header_txt <- c("Response", pct_header, if (show_n) "N")
   }
+  wb <- .write_cells(wb, sheet, matrix(header_txt, nrow = 1L), header_row)
 
-  # Data rows
+  # Data rows: one data frame column per sheet column, written in one call.
+  # A percentage or N with no frame row is NA.
   data_start <- header_row + 1L
-
-  for (j in seq_along(values)) {
-    val <- values[[j]]
-    row_num <- data_start + j - 1L
-
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = val,
-      start_row = row_num,
-      start_col = 1L
-    )
-
-    if (has_waves) {
-      for (i in seq_along(sub_labels)) {
-        label <- sub_labels[[i]]
-        data_col <- 1L + i
-        if (label == "Total") {
-          pct_row <- total_rows[total_rows$value == val, ]
-        } else {
-          pct_row <- frame[frame$subgroup_label == label & frame$value == val, ]
-        }
-        pct_val <- if (nrow(pct_row) > 0L) {
-          round(pct_row$pct[[1L]] * 100, decimals)
-        } else {
-          NA_real_
-        }
-        wb <- wb$add_data(
-          sheet = sheet,
-          x = pct_val,
-          start_row = row_num,
-          start_col = data_col
-        )
-      }
+  pct_of <- function(pct_row) {
+    if (nrow(pct_row) > 0L) {
+      round(pct_row$pct[[1L]] * 100, decimals)
     } else {
-      pct_row <- total_rows[total_rows$value == val, ]
-      pct_val <- if (nrow(pct_row) > 0L) {
-        round(pct_row$pct[[1L]] * 100, decimals)
-      } else {
-        NA_real_
-      }
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = pct_val,
-        start_row = row_num,
-        start_col = 2L
-      )
-      if (show_n) {
-        n_val <- if (nrow(pct_row) > 0L) pct_row$n[[1L]] else NA_integer_
-        wb <- wb$add_data(
-          sheet = sheet,
-          x = n_val,
-          start_row = row_num,
-          start_col = 3L
-        )
-      }
+      NA_real_
     }
   }
+  body <- data.frame(label = values, stringsAsFactors = FALSE)
+  if (has_waves) {
+    for (i in seq_along(sub_labels)) {
+      label <- sub_labels[[i]]
+      body[[paste0("pct_", i)]] <- unlist(lapply(values, function(val) {
+        if (label == "Total") {
+          pct_of(total_rows[total_rows$value == val, ])
+        } else {
+          pct_of(frame[frame$subgroup_label == label & frame$value == val, ])
+        }
+      }))
+    }
+  } else {
+    pct_rows <- lapply(values, function(val) {
+      total_rows[total_rows$value == val, ]
+    })
+    body$pct <- unlist(lapply(pct_rows, pct_of))
+    if (show_n) {
+      body$n <- unlist(lapply(pct_rows, function(pct_row) {
+        if (nrow(pct_row) > 0L) pct_row$n[[1L]] else NA_integer_
+      }))
+    }
+  }
+  wb <- .write_cells(wb, sheet, body, data_start)
 
   # Total row
   total_row_num <- data_start + length(values)
-  wb <- wb$add_data(
-    sheet = sheet,
-    x = "Total",
-    start_row = total_row_num,
-    start_col = 1L
-  )
   if (has_waves) {
-    for (i in seq_along(sub_labels)) {
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = "100%",
-        start_row = total_row_num,
-        start_col = 1L + i
-      )
-    }
+    total_cells <- as.list(c("Total", rep("100%", length(sub_labels))))
   } else {
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = "100%",
-      start_row = total_row_num,
-      start_col = 2L
-    )
+    total_cells <- list("Total", "100%")
     if (show_n) {
       total_n <- sum(total_rows$n[!duplicated(total_rows$value)], na.rm = TRUE)
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = total_n,
-        start_row = total_row_num,
-        start_col = 3L
-      )
+      total_cells[[3L]] <- total_n
     }
   }
+  names(total_cells) <- paste0("c", seq_along(total_cells))
+  wb <- .write_cells(
+    wb,
+    sheet,
+    as.data.frame(total_cells, stringsAsFactors = FALSE),
+    total_row_num
+  )
 
   layout <- .topline_layout(
     n_cols,
@@ -634,65 +570,33 @@ export_topline <- function(
 
   # Column headers
   header_row <- start_row + note_shift + 1L
-  wb <- wb$add_data(
-    sheet = sheet,
-    x = "Item",
-    start_row = header_row,
-    start_col = 1L
+  wb <- .write_cells(
+    wb,
+    sheet,
+    matrix(c("Item", "%", if (show_n) "N"), nrow = 1L),
+    header_row
   )
-  wb <- wb$add_data(
-    sheet = sheet,
-    x = "%",
-    start_row = header_row,
-    start_col = 2L
-  )
-  if (show_n) {
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = "N",
-      start_row = header_row,
-      start_col = 3L
-    )
-  }
 
   # Data rows: one row per SATA item, pct for the item's chosen value
-  # (code 1), with true-zero handling (see .sata_pct_cell())
+  # (code 1), with true-zero handling (see .sata_pct_cell()). The rows are
+  # written in one call, one data frame column per sheet column.
   data_start <- header_row + 1L
-  for (j in seq_along(sata_vars)) {
-    var <- sata_vars[[j]]
-    row_num <- data_start + j - 1L
-
-    item_label <- frame$var_label[frame$variable == var][[1L]]
-    pct_val <- .sata_pct_cell(
-      frame,
-      var,
-      .total_col_group(),
-      "Total",
-      decimals
-    )
-
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = item_label,
-      start_row = row_num,
-      start_col = 1L
-    )
-    wb <- wb$add_data(
-      sheet = sheet,
-      x = pct_val,
-      start_row = row_num,
-      start_col = 2L
-    )
-    if (show_n) {
-      n_val <- .sata_n_cell(frame, var)
-      wb <- wb$add_data(
-        sheet = sheet,
-        x = n_val,
-        start_row = row_num,
-        start_col = 3L
-      )
-    }
+  body <- data.frame(
+    label = vapply(
+      sata_vars,
+      function(var) frame$var_label[frame$variable == var][[1L]],
+      character(1L),
+      USE.NAMES = FALSE
+    ),
+    stringsAsFactors = FALSE
+  )
+  body$pct <- unlist(lapply(sata_vars, function(var) {
+    .sata_pct_cell(frame, var, .total_col_group(), "Total", decimals)
+  }))
+  if (show_n) {
+    body$n <- unlist(lapply(sata_vars, function(var) .sata_n_cell(frame, var)))
   }
+  wb <- .write_cells(wb, sheet, body, data_start)
 
   # A SATA block has no Total row: the box ends at the last item row.
   layout <- .topline_layout(

@@ -1963,6 +1963,58 @@
   )
 }
 
+# -- Plain cells ---------------------------------------------------------------
+
+# Writes a rectangle of plain cell values with few wb$add_data() calls, so a
+# block does not pay one call per cell. `x` is a data frame or a matrix whose
+# cell [i, j] goes to sheet row start_row + i - 1 and column start_col + j - 1.
+# `keep` is a logical matrix of the same shape: a FALSE cell is not written,
+# so it stays as it was. NULL keeps every cell.
+# - Each run of adjacent columns that are kept in every row is one call.
+# - Each other run of adjacent kept cells in one row is one call.
+# A batched value is written as the same cell as a value written on its own,
+# so the sheet XML does not change. The values are written as data, with
+# col_names = FALSE. Returns wb.
+#' @keywords internal
+#' @noRd
+.write_cells <- function(wb, sheet, x, start_row, start_col = 1L, keep = NULL) {
+  x <- as.data.frame(x, stringsAsFactors = FALSE)
+  if (nrow(x) == 0L || ncol(x) == 0L) {
+    return(wb)
+  }
+  if (is.null(keep)) {
+    keep <- matrix(TRUE, nrow(x), ncol(x))
+  }
+
+  # The index runs of the TRUE values of a logical vector.
+  runs <- function(v) {
+    r <- rle(v)
+    ends <- cumsum(r$lengths)
+    starts <- ends - r$lengths + 1L
+    lapply(which(r$values), function(k) seq.int(starts[[k]], ends[[k]]))
+  }
+  put <- function(wb, rows, cols) {
+    wb$add_data(
+      sheet = sheet,
+      x = x[rows, cols, drop = FALSE],
+      start_row = start_row + rows[[1L]] - 1L,
+      start_col = start_col + cols[[1L]] - 1L,
+      col_names = FALSE
+    )
+  }
+
+  full <- colSums(!keep) == 0L
+  for (cols in runs(full)) {
+    wb <- put(wb, seq_len(nrow(x)), cols)
+  }
+  for (i in seq_len(nrow(x))) {
+    for (cols in runs(keep[i, ] & !full)) {
+      wb <- put(wb, i, cols)
+    }
+  }
+  wb
+}
+
 # -- Sample-size rows ----------------------------------------------------------
 # .write_sample_size_rows() has one call-site file, R/export-crosstab.R, but
 # sits here because the spec places it with the shared helpers (spec 2.1).
